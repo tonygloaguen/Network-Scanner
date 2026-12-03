@@ -1,5 +1,7 @@
 """Run under a graphical session or xvfb-run; never scan the network."""
 
+from __future__ import annotations
+
 import json
 import os
 import tempfile
@@ -7,12 +9,22 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 from unittest.mock import patch
+
+if TYPE_CHECKING:
+    import tkinter as tk
+
+    from hardscanner.gui import Application
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY") or os.name == "nt", "Graphical display required")
 class GuiTests(unittest.TestCase):
-    def setUp(self):
+    root: ClassVar[tk.Tk]
+    application_class: ClassVar[type[Application]]
+
+    @classmethod
+    def setUpClass(cls):
         try:
             import tkinter as tk
 
@@ -20,26 +32,41 @@ class GuiTests(unittest.TestCase):
         except ImportError as exc:
             if os.environ.get("HARDSCANNER_REQUIRE_GUI") == "1":
                 raise
-            self.skipTest(f"Tk unavailable: {exc}")
+            raise unittest.SkipTest(f"Tk unavailable: {exc}") from exc
         try:
-            self.root = tk.Tk()
+            cls.root = tk.Tk()
         except tk.TclError as exc:
             if os.environ.get("HARDSCANNER_REQUIRE_GUI") == "1":
                 raise
-            self.skipTest(f"Tk display unavailable: {exc}")
-        self.addCleanup(self._destroy_root, self.root)
+            raise unittest.SkipTest(f"Tk display unavailable: {exc}") from exc
+        cls.application_class = Application
+        cls.addClassCleanup(cls._destroy_root, cls.root)
+
+    def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.app = Application(self.root, demo=True, state_dir=Path(self.temp.name))
+        self.app = self.application_class(self.root, demo=True, state_dir=Path(self.temp.name))
         self.root.update_idletasks()
 
     @staticmethod
-    def _destroy_root(root):
-        # A test process creates several Tk interpreters; don't leave callbacks
-        # referring to a destroyed application's Tcl commands between tests.
+    def _clear_root(root):
+        # Share one interpreter, as a real application does. Recreating many
+        # Tcl interpreters in a Windows process can fail to reload init.tcl.
         for pending in root.tk.splitlist(root.tk.call("after", "info")):
             root.after_cancel(pending)
+        for child in root.winfo_children():
+            child.destroy()
+
+    @classmethod
+    def _destroy_root(cls, root):
+        cls._clear_root(root)
         root.destroy()
+
+    def tearDown(self):
+        self.app.cancel.set()
+        if self.app.worker:
+            self.app.worker.join(timeout=3)
+        self._clear_root(self.root)
 
     def test_demo_renders_table_map_and_filter(self):
         self.assertEqual(len(self.app.hosts_tree.get_children()), 7)
@@ -85,8 +112,6 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.app.options().ports, "")
 
     def test_preferences_are_restored_without_starting_a_scan(self):
-        import tkinter as tk
-
         from hardscanner.gui import Application
 
         self.app.demo_session = False
@@ -94,16 +119,13 @@ class GuiTests(unittest.TestCase):
         self.app.host_timeout.set("45")
         self.app.version_intensity.set("8")
         self.app._save_preferences()
-        second = tk.Tk()
-        try:
-            with patch.object(Application, "_load_networks"), patch("hardscanner.gui.run_scan") as scan:
-                app = Application(second, state_dir=Path(self.temp.name))
-                self.assertEqual(app.targets.get("1.0", "end").strip(), "192.0.2.0/24")
-                self.assertEqual(app.options().host_timeout, 45)
-                self.assertEqual(app.options().version_intensity, 8)
-                scan.assert_not_called()
-        finally:
-            self._destroy_root(second)
+        self._clear_root(self.root)
+        with patch.object(Application, "_load_networks"), patch("hardscanner.gui.run_scan") as scan:
+            self.app = Application(self.root, state_dir=Path(self.temp.name))
+            self.assertEqual(self.app.targets.get("1.0", "end").strip(), "192.0.2.0/24")
+            self.assertEqual(self.app.options().host_timeout, 45)
+            self.assertEqual(self.app.options().version_intensity, 8)
+            scan.assert_not_called()
 
     def test_live_result_and_cancellation_are_saved(self):
         from hardscanner.models import Host, ScanResult, Service
