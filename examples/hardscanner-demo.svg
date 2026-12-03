@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="912" viewBox="0 0 1120 912" role="img" aria-labelledby="map-title map-desc">
+<title id="map-title">HardScanner — carte logique des équipements</title>
+<desc id="map-desc">Les regroupements correspondent aux préfixes connus. Les traits indiquent une appartenance logique, pas un câblage physique.</desc>
+<rect width="100%" height="100%" rx="20" fill="#eef3f8"/>
+<rect width="1120" height="116" rx="20" fill="#112238"/>
+<rect y="90" width="1120" height="26" fill="#112238"/>
+<text x="34" y="42" fill="#5eead4" font-size="12" font-weight="700" letter-spacing="2" font-family="Arial,sans-serif">HARDSCANNER / INVENTAIRE RÉSEAU</text>
+<text x="34" y="77" fill="#ffffff" font-size="27" font-weight="700" font-family="Arial,sans-serif">Carte logique des équipements</text>
+<text x="34" y="145" fill="#526277" font-size="12" font-family="Arial,sans-serif">Traits = appartenance au réseau · Aucun lien physique n’est déduit · Orange = présence non confirmée</text>
+<text x="1086" y="42" text-anchor="end" fill="#fde68a" font-size="12" font-weight="700" font-family="Arial,sans-serif">DÉMONSTRATION · DONNÉES FICTIVES</text>
+<text x="34" y="199" fill="#112238" font-size="20" font-weight="700" font-family="Arial,sans-serif">172.16.50.0/24</text>
+<text x="34" y="222" fill="#526277" font-size="12" font-family="Arial,sans-serif">eth0 · route · 4 équipement(s)</text>
+<path d="M 200 232 V 248" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="34" y="248" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="34" y="248" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="52" y="277" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">172.16.50.10</text>
+<text x="52" y="298" fill="#334155" font-size="12" font-family="Arial,sans-serif">win-01.demo</text>
+<text x="52" y="322" fill="#526277" font-size="12" font-family="Arial,sans-serif">Microsoft Windows Server 2022 (94 %)</text>
+<text x="52" y="345" fill="#526277" font-size="11" font-family="Arial,sans-serif">53/tcp, 88/tcp, 389/tcp, 445/tcp</text>
+<text x="52" y="376" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 0 point(s) à examiner</text>
+<path d="M 558 232 V 248" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="392" y="248" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="392" y="248" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="410" y="277" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">172.16.50.20</text>
+<text x="410" y="298" fill="#334155" font-size="12" font-family="Arial,sans-serif">srv-linux.demo</text>
+<text x="410" y="322" fill="#526277" font-size="12" font-family="Arial,sans-serif">Linux 6.x (95 %)</text>
+<text x="410" y="345" fill="#526277" font-size="11" font-family="Arial,sans-serif">22/tcp, 80/tcp</text>
+<text x="410" y="376" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 0 point(s) à examiner</text>
+<path d="M 916 232 V 248" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="750" y="248" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="750" y="248" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="768" y="277" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">172.16.50.30</text>
+<text x="768" y="298" fill="#334155" font-size="12" font-family="Arial,sans-serif">ancien-equipement.demo</text>
+<text x="768" y="322" fill="#526277" font-size="12" font-family="Arial,sans-serif">Système non identifié</text>
+<text x="768" y="345" fill="#526277" font-size="11" font-family="Arial,sans-serif">23/tcp, 21/tcp</text>
+<text x="768" y="376" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 2 point(s) à examiner</text>
+<path d="M 200 410 V 426" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="34" y="426" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="34" y="426" width="5" height="151" rx="2" fill="#b45309"/>
+<text x="52" y="455" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">172.16.50.99</text>
+<text x="52" y="476" fill="#334155" font-size="12" font-family="Arial,sans-serif">Nom non résolu</text>
+<text x="52" y="500" fill="#526277" font-size="12" font-family="Arial,sans-serif">Système non identifié</text>
+<text x="52" y="523" fill="#526277" font-size="11" font-family="Arial,sans-serif">Aucun port ouvert observé</text>
+<text x="52" y="554" fill="#b45309" font-size="11" font-weight="700" font-family="Arial,sans-serif">NON CONFIRMÉ · 0 point(s) à examiner</text>
+<text x="34" y="650" fill="#112238" font-size="20" font-weight="700" font-family="Arial,sans-serif">192.168.10.0/24</text>
+<text x="34" y="673" fill="#526277" font-size="12" font-family="Arial,sans-serif">eth0 · interface · 3 équipement(s)</text>
+<path d="M 200 683 V 699" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="34" y="699" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="34" y="699" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="52" y="728" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">192.168.10.1</text>
+<text x="52" y="749" fill="#334155" font-size="12" font-family="Arial,sans-serif">passerelle.demo</text>
+<text x="52" y="773" fill="#526277" font-size="12" font-family="Arial,sans-serif">Linux (estimation) (96 %)</text>
+<text x="52" y="796" fill="#526277" font-size="11" font-family="Arial,sans-serif">53/tcp, 443/tcp</text>
+<text x="52" y="827" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 0 point(s) à examiner</text>
+<path d="M 558 683 V 699" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="392" y="699" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="392" y="699" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="410" y="728" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">192.168.10.20</text>
+<text x="410" y="749" fill="#334155" font-size="12" font-family="Arial,sans-serif">poste-bureau.demo</text>
+<text x="410" y="773" fill="#526277" font-size="12" font-family="Arial,sans-serif">Microsoft Windows 11 (98 %)</text>
+<text x="410" y="796" fill="#526277" font-size="11" font-family="Arial,sans-serif">445/tcp, 3389/tcp</text>
+<text x="410" y="827" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 1 point(s) à examiner</text>
+<path d="M 916 683 V 699" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>
+<rect x="750" y="699" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>
+<rect x="750" y="699" width="5" height="151" rx="2" fill="#0f766e"/>
+<text x="768" y="728" fill="#112238" font-size="17" font-weight="700" font-family="Arial,sans-serif">192.168.10.40</text>
+<text x="768" y="749" fill="#334155" font-size="12" font-family="Arial,sans-serif">imprimante.demo</text>
+<text x="768" y="773" fill="#526277" font-size="12" font-family="Arial,sans-serif">Système non identifié</text>
+<text x="768" y="796" fill="#526277" font-size="11" font-family="Arial,sans-serif">80/tcp, 9100/tcp</text>
+<text x="768" y="827" fill="#0f766e" font-size="11" font-weight="700" font-family="Arial,sans-serif">CONFIRMÉ · 0 point(s) à examiner</text>
+</svg>

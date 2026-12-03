@@ -33,7 +33,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Compile Python files
-        run: python -m compileall network_mapper.py tests
+        run: python -m compileall network_mapper.py hardscanner tests
 
       - name: Ruff lint
         run: ruff check .
@@ -45,4 +45,11 @@ jobs:
         run: mypy .
 
       - name: Pytest with coverage
-        run: python -m pytest --cov=network_mapper --cov-report=term-missing
+        run: python -m pytest --cov=network_mapper --cov=hardscanner --cov-report=term-missing
+
+      - name: Install virtual display for GUI smoke tests
+        run: sudo apt-get update && sudo apt-get install -y xvfb python3-tk
+
+      - name: Tkinter GUI smoke tests (no network scan)
+        run: xvfb-run -a python -m pytest tests/test_hardscanner_gui.py -v
+

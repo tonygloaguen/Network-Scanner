@@ -1,0 +1,142 @@
+import csv
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from hardscanner.models import Finding, Host, Network, ScanResult, Service
+from hardscanner.reporting import _groups, export_csv, export_html, export_json, export_svg, topology_svg
+
+
+class ReportingTests(unittest.TestCase):
+    def test_longest_known_prefix_wins(self):
+        result = ScanResult(
+            targets=["10.0.0.0/8"],
+            networks=[Network("10.2.0.0/16"), Network("10.2.3.0/24")],
+            hosts=[Host("10.2.3.5"), Host("10.2.9.4"), Host("192.168.8.4")],
+        )
+        groups = {name: [h.ip for h in hosts] for name, _, hosts in _groups(result)}
+        self.assertEqual(groups["10.2.3.0/24"], ["10.2.3.5"])
+        self.assertEqual(groups["10.2.0.0/16"], ["10.2.9.4"])
+        self.assertEqual(groups["Réseau indéterminé"], ["192.168.8.4"])
+
+    def test_no_invented_mask_for_single_host(self):
+        result = ScanResult(targets=["192.168.1.4"], hosts=[Host("192.168.1.4")])
+        self.assertEqual(_groups(result)[0][0], "Réseau indéterminé")
+        self.assertNotIn("192.168.1.0/24", topology_svg(result))
+
+    def test_svg_is_valid_xml_with_untrusted_names(self):
+        malicious = '<script>alert("bad")</script>&\x00'
+        result = ScanResult(hosts=[Host("10.0.0.1", hostname=malicious, os=malicious)])
+        svg = topology_svg(result)
+        root = ET.fromstring(svg)
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        self.assertNotIn("<script>", svg)
+        self.assertIn("&lt;script&gt;", svg)
+
+    def test_html_escapes_all_remote_fields_and_retains_uncertain_counts(self):
+        attack = '<img src=x onerror="alert(1)">'
+        result = ScanResult(
+            hosts=[
+                Host(
+                    "10.0.0.1",
+                    status="unconfirmed",
+                    hostname=attack,
+                    services=[Service(443, product=attack, scripts={"ssl-cert": attack})],
+                    findings=[Finding(attack, evidence=attack, recommendation=attack)],
+                    scripts={attack: attack},
+                )
+            ],
+            warnings=[attack],
+            commands=[["nmap", attack]],
+            cancelled=True,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.html"
+            export_html(result, path)
+            output = path.read_text()
+        self.assertNotIn("<img src=x", output)
+        self.assertIn("&lt;img src=x", output)
+        self.assertIn("Non confirmé", output)
+        self.assertIn("Résultat partiel", output)
+        self.assertNotIn('src="https://', output)
+
+    def test_csv_excel_formula_mitigation_and_host_without_services(self):
+        result = ScanResult(
+            hosts=[
+                Host(
+                    "10.0.0.1",
+                    hostname='=HYPERLINK("bad")',
+                    vendor="   @SUM(1)",
+                    services=[Service(80, product="+cmd")],
+                ),
+                Host("10.0.0.2"),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.csv"
+            export_csv(result, path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.reader(handle, delimiter=";"))
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(rows[1][1].startswith("'="))
+        self.assertTrue(rows[1][4].startswith("'"))
+        self.assertEqual(rows[1][11], "'+cmd")
+        self.assertEqual(rows[2][0], "10.0.0.2")
+        self.assertEqual(len(rows[0]), len(rows[2]))
+
+    def test_json_round_trip_and_svg_export(self):
+        original = ScanResult(
+            targets=["10.0.0.0/24"],
+            hosts=[Host("10.0.0.1", services=[Service(22, version="9.8")], findings=[Finding("Test")])],
+            networks=[Network("10.0.0.0/24")],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            export_json(original, path)
+            restored = ScanResult.from_dict(json.loads(path.read_text()))
+            self.assertEqual(restored, original)
+            path = Path(directory) / "map.svg"
+            export_svg(original, path)
+            ET.parse(path)
+
+    def test_many_hosts_get_more_rows_not_overlapping_cards(self):
+        result = ScanResult(targets=["10.0.0.0/24"], hosts=[Host(f"10.0.0.{i}") for i in range(1, 21)])
+        root = ET.fromstring(topology_svg(result))
+        self.assertGreater(int(root.attrib["height"]), 1000)
+        cards = [node for node in root if node.tag.endswith("rect") and node.get("width") == "336"]
+        self.assertEqual(len(cards), 20)
+        positions = {(node.get("x"), node.get("y")) for node in cards}
+        self.assertEqual(len(positions), 20)
+
+    def test_demo_svg_discloses_fictitious_data_without_changing_map_dimensions(self):
+        result = ScanResult(hosts=[Host("10.0.0.1")])
+        normal_svg = topology_svg(result)
+        result.profile = "demo"
+        demo_svg = topology_svg(result)
+        self.assertIn("DÉMONSTRATION · DONNÉES FICTIVES", demo_svg)
+        self.assertNotIn("DONNÉES FICTIVES", normal_svg)
+        self.assertEqual(ET.fromstring(normal_svg).attrib, ET.fromstring(demo_svg).attrib)
+
+    def test_partial_timeout_and_cached_neighbor_are_explicit(self):
+        host = Host("10.0.0.1", status="observed")
+        host.timed_out = True
+        result = ScanResult(hosts=[host], finished_at="2026-12-03T18:00:00+00:00")
+        result.partial = True
+        with tempfile.TemporaryDirectory() as directory:
+            html_path = Path(directory) / "report.html"
+            csv_path = Path(directory) / "report.csv"
+            export_html(result, html_path)
+            export_csv(result, csv_path)
+            output = html_path.read_text()
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.reader(handle, delimiter=";"))
+        self.assertIn("Cache voisin", output)
+        self.assertIn("Résultat partiel", output)
+        self.assertIn("Inventaire incomplet pour cet équipement", output)
+        self.assertEqual(rows[1][-2:], ["Oui", "Oui"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,372 @@
+{
+  "targets": [
+    "192.168.10.0/24",
+    "172.16.50.0/24"
+  ],
+  "hosts": [
+    {
+      "ip": "192.168.10.1",
+      "status": "up",
+      "reason": "arp-response",
+      "hostname": "passerelle.demo",
+      "mac": "02:00:00:00:10:01",
+      "vendor": "Routeur de démonstration",
+      "os": "Linux (estimation)",
+      "os_accuracy": 96,
+      "device_type": "router",
+      "services": [
+        {
+          "port": 53,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "domain",
+          "product": "dnsmasq",
+          "version": "2.90",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 443,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "https",
+          "product": "nginx",
+          "version": "1.26",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": "ssl"
+        }
+      ],
+      "scripts": {},
+      "findings": [],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "192.168.10.20",
+      "status": "up",
+      "reason": "syn-ack",
+      "hostname": "poste-bureau.demo",
+      "mac": "",
+      "vendor": "PC de démonstration",
+      "os": "Microsoft Windows 11",
+      "os_accuracy": 98,
+      "device_type": "",
+      "services": [
+        {
+          "port": 445,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "microsoft-ds",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 3389,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "ms-wbt-server",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {
+        "smb2-security-mode": "3:1:1:\n  Message signing enabled but not required"
+      },
+      "findings": [
+        {
+          "title": "Signature SMB non obligatoire",
+          "severity": "medium",
+          "confidence": "Configuration observée",
+          "evidence": "Message signing enabled but not required",
+          "recommendation": "Exiger la signature SMB sur les clients et serveurs concernés, après vérification de leur compatibilité.",
+          "source": "Nmap / smb2-security-mode",
+          "port": "",
+          "cves": []
+        }
+      ],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "192.168.10.40",
+      "status": "up",
+      "reason": "arp-response",
+      "hostname": "imprimante.demo",
+      "mac": "",
+      "vendor": "",
+      "os": "",
+      "os_accuracy": 0,
+      "device_type": "printer",
+      "services": [
+        {
+          "port": 80,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "http",
+          "product": "Printer web interface",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 9100,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "jetdirect",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {},
+      "findings": [],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "172.16.50.10",
+      "status": "up",
+      "reason": "syn-ack",
+      "hostname": "win-01.demo",
+      "mac": "",
+      "vendor": "",
+      "os": "Microsoft Windows Server 2022",
+      "os_accuracy": 94,
+      "device_type": "",
+      "services": [
+        {
+          "port": 53,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "domain",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 88,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "kerberos-sec",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 389,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "ldap",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 445,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "microsoft-ds",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {},
+      "findings": [],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "172.16.50.20",
+      "status": "up",
+      "reason": "syn-ack",
+      "hostname": "srv-linux.demo",
+      "mac": "",
+      "vendor": "",
+      "os": "Linux 6.x",
+      "os_accuracy": 95,
+      "device_type": "",
+      "services": [
+        {
+          "port": 22,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "ssh",
+          "product": "OpenSSH",
+          "version": "9.6p1",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 80,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "http",
+          "product": "Apache httpd",
+          "version": "2.4.58",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {},
+      "findings": [],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "172.16.50.30",
+      "status": "up",
+      "reason": "syn-ack",
+      "hostname": "ancien-equipement.demo",
+      "mac": "",
+      "vendor": "",
+      "os": "",
+      "os_accuracy": 0,
+      "device_type": "network device",
+      "services": [
+        {
+          "port": 23,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "telnet",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        },
+        {
+          "port": 21,
+          "protocol": "tcp",
+          "state": "open",
+          "name": "ftp",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {},
+      "findings": [
+        {
+          "title": "Telnet exposé sans tunnel TLS détecté",
+          "severity": "medium",
+          "confidence": "Service observé, configuration à vérifier",
+          "evidence": "23/tcp ouvert ; service identifié : telnet.",
+          "recommendation": "Remplacer Telnet par SSH et limiter l'accès d'administration.",
+          "source": "Inventaire Nmap",
+          "port": "23/tcp",
+          "cves": []
+        },
+        {
+          "title": "FTP exposé : chiffrement à vérifier",
+          "severity": "medium",
+          "confidence": "À vérifier",
+          "evidence": "21/tcp ouvert ; service FTP détecté. L'obligation de TLS explicite (AUTH TLS) n'a pas été vérifiée.",
+          "recommendation": "Vérifier que les connexions et transferts non chiffrés sont refusés ; préférer SFTP ou imposer FTPS.",
+          "source": "Inventaire Nmap",
+          "port": "21/tcp",
+          "cves": []
+        }
+      ],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    },
+    {
+      "ip": "172.16.50.99",
+      "status": "unconfirmed",
+      "reason": "user-set",
+      "hostname": "",
+      "mac": "",
+      "vendor": "",
+      "os": "",
+      "os_accuracy": 0,
+      "device_type": "",
+      "services": [
+        {
+          "port": 443,
+          "protocol": "tcp",
+          "state": "filtered",
+          "name": "https",
+          "product": "",
+          "version": "",
+          "extra": "",
+          "cpes": [],
+          "scripts": {},
+          "tunnel": ""
+        }
+      ],
+      "scripts": {},
+      "findings": [],
+      "hops": [],
+      "evidence": [],
+      "timed_out": false
+    }
+  ],
+  "networks": [
+    {
+      "cidr": "192.168.10.0/24",
+      "interface": "eth0",
+      "gateway": "192.168.10.1",
+      "source": "interface"
+    },
+    {
+      "cidr": "172.16.50.0/24",
+      "interface": "eth0",
+      "gateway": "192.168.10.1",
+      "source": "route"
+    }
+  ],
+  "commands": [],
+  "started_at": "2026-12-03T17:00:00+00:00",
+  "finished_at": "2026-12-03T17:02:00+00:00",
+  "warnings": [
+    "DÉMONSTRATION : toutes ces données sont fictives. Aucun scan réseau n'a été exécuté.",
+    "La carte montre l'appartenance IP aux réseaux, pas le câblage physique."
+  ],
+  "cancelled": false,
+  "profile": "demo",
+  "partial": false
+}

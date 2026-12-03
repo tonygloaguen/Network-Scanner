@@ -19,9 +19,10 @@ warn_return_any = true
 no_implicit_optional = true
 
 [tool.coverage.run]
-source = ["network_mapper"]
+source = ["network_mapper", "hardscanner"]
 branch = true
 
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
+

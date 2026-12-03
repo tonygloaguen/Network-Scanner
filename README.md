@@ -1,3 +1,13 @@
+> **Nouveau : HardScanner** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Le CLI historique ci-dessous reste disponible.
+>
+> Démarrer : `./launch-hardscanner.sh` (Linux/macOS) ou `launch-hardscanner.bat` (Windows).
+>
+> Explorer sans scanner : `./launch-hardscanner.sh --demo`.
+>
+> [Guide HardScanner](docs/hardscanner.md) · [Carte de démonstration](examples/hardscanner-demo.svg) · [Architecture et analyse initiale](docs/hardscanner-review.md)
+>
+> Bibliothèque standard Python uniquement ; Nmap requis pour les scans, Tkinter pour l'interface. Les données de démonstration sont fictives.
+
 # Network Mapper
 
 `network_mapper.py` est un petit outil Python de cartographie réseau local basé sur Nmap. Il détecte des sous-réseaux locaux, lance une découverte d'hôtes, scanne des services ouverts sans mode agressif par défaut, extrait les informations utiles depuis les XML Nmap et génère des rapports exploitables.
@@ -353,3 +363,4 @@ Dependabot est configuré pour les GitHub Actions et les dépendances pip.
 ## Sécurité et gestion des secrets
 
 Ne stocke jamais de secrets, tokens, identifiants, mots de passe ou exports sensibles dans le dépôt. Les exemples utilisent uniquement des adresses privées documentaires. Les logs générés peuvent contenir des noms d'hôtes, IP, MAC et bannières de services : traite-les comme des données internes et ne les publie pas sans revue.
+
