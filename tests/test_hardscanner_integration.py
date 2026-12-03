@@ -1,8 +1,9 @@
 """Opt-in real Nmap integration against two local TCP ports only.
 
 Run with HARDSCANNER_RUN_INTEGRATION=1. The target is a fixed loopback literal;
-DNS, host discovery, UDP, OS detection, NSE and traceroute are disabled. The
-HTTP fixture does not read files, redirect requests, or access another host.
+DNS, host discovery, UDP scanning, OS detection and traceroute are disabled.
+The production identity script allowlist is retained, with no audit scripts.
+The HTTP fixture does not read files, redirect requests, or access another host.
 """
 
 from __future__ import annotations
@@ -159,8 +160,10 @@ class NmapLoopbackIntegrationTests(unittest.TestCase):
         command = result.commands[0]
         for flag in ("-sT", "-sV", "-Pn", "-n"):
             self.assertIn(flag, command)
-        for flag in ("-sU", "--script", "--traceroute", "-O", "--top-ports"):
+        for flag in ("-sU", "--traceroute", "-O", "--top-ports"):
             self.assertNotIn(flag, command)
+        self.assertEqual(command[command.index("--script") + 1], "smb-os-discovery,rdp-ntlm-info,nbstat")
+        self.assertEqual(command[command.index("--script-timeout") + 1], "30s")
         self.assertEqual(set(command[command.index("-p") + 1].split(",")), {str(open_port), str(closed_port)})
         ip_targets = [part for part in command if re.fullmatch(r"\d+(?:\.\d+){3}(?:/\d+)?", part)]
         self.assertEqual(ip_targets, [_LOOPBACK], "The integration must never scan any LAN target.")
