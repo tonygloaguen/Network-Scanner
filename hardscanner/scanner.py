@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
-from .identity import NMAP_OS_SOURCE, identify_host
+from .identity import NMAP_OS_SOURCE, _normalized_mac, identify_hosts
 from .models import Host, ScanOptions, ScanResult, Service
 
 MAX_ADDRESSES = 4096
@@ -291,6 +291,8 @@ def parse_nmap_xml(xml: str) -> list[Host]:
                 continue
             port_state, service = port.find("state"), port.find("service")
             values = service.attrib if service is not None else {}
+            if not host.hostname:
+                host.hostname = values.get("hostname", "")
             host.services.append(
                 Service(
                     port=port_id,
@@ -328,8 +330,8 @@ def parse_nmap_xml(xml: str) -> list[Host]:
             host.evidence.append("Aucune réponse prouvant la présence de cette adresse")
         if host.timed_out:
             host.evidence.append("Délai Nmap dépassé pour cet équipement ; inventaire incomplet")
-        hosts.append(identify_host(host))
-    return hosts
+        hosts.append(host)
+    return identify_hosts(hosts)
 
 
 def _merge_hosts(existing: list[Host], incoming: list[Host]) -> list[Host]:
@@ -342,7 +344,19 @@ def _merge_hosts(existing: list[Host], incoming: list[Host]) -> list[Host]:
         if new.status == "up":
             old.status = "up"
             old.reason = new.reason
-        for name in ("hostname", "mac", "vendor", "device_type", "hardware", "hardware_source"):
+        if new.mac:
+            old_mac, new_mac = _normalized_mac(old.mac), _normalized_mac(new.mac)
+            if old.mac and (not old_mac or old_mac != new_mac):
+                # The manufacturer belongs to the observed MAC, not the IP.
+                # Do not keep an old interface's vendor when its MAC changes.
+                old.vendor = ""
+                if old.hardware_source.startswith("Constructeur MAC :"):
+                    old.hardware, old.hardware_source = "", ""
+            old.mac = new.mac
+            old.vendor = new.vendor or old.vendor
+        elif new.vendor and not old.mac:
+            old.vendor = new.vendor
+        for name in ("hostname", "device_type", "hardware", "hardware_source"):
             if getattr(new, name):
                 setattr(old, name, getattr(new, name))
         # Keep each fingerprint name paired with its own accuracy; a generic
@@ -361,8 +375,7 @@ def _merge_hosts(existing: list[Host], incoming: list[Host]) -> list[Host]:
         old.evidence = list(dict.fromkeys(old.evidence + new.evidence))
         if old.status == "up":
             old.evidence = [e for e in old.evidence if not e.startswith("Aucune réponse")]
-        identify_host(old)
-    return sorted(indexed.values(), key=lambda h: int(ipaddress.IPv4Address(h.ip)))
+    return identify_hosts(sorted(indexed.values(), key=lambda h: int(ipaddress.IPv4Address(h.ip))))
 
 
 def _terminate(process: subprocess.Popen) -> None:
@@ -492,6 +505,8 @@ def run_scan(
                 command = [executable] + command[1:]
                 argv = command + ["-oX", str(xml_path)]
                 result.commands.append(command)
+                stage = "UDP" if "-sU" in command else "Découverte" if "-sn" in command else "TCP"
+                callback("stage", f"{stage} · étape {index + 1}/{len(commands)}")
                 callback("phase", f"Nmap : étape {index + 1}/{len(commands)}")
                 callback("log", shlex.join(command))
                 log_position = 0

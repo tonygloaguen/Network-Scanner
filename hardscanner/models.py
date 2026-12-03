@@ -53,6 +53,8 @@ class Host:
     os_source: str = ""
     hardware: str = ""
     hardware_source: str = ""
+    mac_shared_with: list[str] = field(default_factory=list)
+    mac_shared_count: int = 0
 
 
 @dataclass
@@ -261,6 +263,17 @@ def _host_from_dict(value):
     if "timed_out" in raw:
         raw["timed_out"] = _boolean(raw["timed_out"], "équipement.timed_out")
     raw["evidence"] = _texts(raw.get("evidence", []), "preuves", 10000)
+    raw["mac_shared_with"] = [
+        _ipv4(item, "équipement.mac_shared_with")
+        for item in _list(raw.get("mac_shared_with", []), "équipement.mac_shared_with", 32)
+    ]
+    if len(set(raw["mac_shared_with"])) != len(raw["mac_shared_with"]) or raw["ip"] in raw["mac_shared_with"]:
+        raise ValueError("équipement.mac_shared_with : adresses distinctes, différentes de l'équipement, attendues.")
+    raw["mac_shared_count"] = _number(
+        raw.get("mac_shared_count", len(raw["mac_shared_with"])), "équipement.mac_shared_count", 0, 4095
+    )
+    if raw["mac_shared_count"] < len(raw["mac_shared_with"]):
+        raise ValueError("équipement.mac_shared_count : le total doit couvrir les adresses associées.")
     raw["scripts"] = _scripts_from_dict(raw.get("scripts", {}), "équipement.scripts")
     raw["services"] = [_service_from_dict(item) for item in _list(raw.get("services", []), "services", 65535)]
     raw["findings"] = [_finding_from_dict(item) for item in _list(raw.get("findings", []), "observations", 10000)]

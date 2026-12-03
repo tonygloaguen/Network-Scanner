@@ -1,3 +1,4 @@
+import copy
 import csv
 import json
 import tempfile
@@ -196,6 +197,139 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("Résultat partiel", output)
         self.assertIn("Inventaire incomplet pour cet équipement", output)
         self.assertEqual(rows[1][-2:], ["Oui", "Oui"])
+
+    def test_shared_mac_exports_correlate_old_reports_without_mutating_identity(self):
+        host = Host(
+            "192.0.2.7",
+            mac="02:00:00:00:00:01",
+            vendor="Raspberry Pi Foundation",
+            os="Linux (déclaré précédemment)",
+            os_source="Source conservée",
+            hardware="Raspberry Pi (interface réseau)",
+            hardware_source="Constructeur MAC : Raspberry Pi Foundation ; modèle non déterminé",
+            services=[Service(22, os_type="Other system")],
+        )
+        result = ScanResult(
+            hosts=[host, Host("192.0.2.9", status="observed", mac="02-00-00-00-00-01")],
+            finished_at="2026-12-03T18:00:00+00:00",
+        )
+        original = copy.deepcopy(result)
+        with tempfile.TemporaryDirectory() as directory:
+            html_path = Path(directory) / "report.html"
+            csv_path = Path(directory) / "report.csv"
+            json_path = Path(directory) / "report.json"
+            export_html(result, html_path)
+            export_csv(result, csv_path)
+            export_json(result, json_path)
+            output = html_path.read_text()
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle, delimiter=";"))
+            restored = ScanResult.from_dict(json.loads(json_path.read_text()))
+        svg = topology_svg(result)
+        self.assertEqual(result, original, "Exporting must not mutate displayed observations.")
+        self.assertEqual(restored.hosts[0].os, original.hosts[0].os)
+        self.assertEqual(restored.hosts[0].os_source, original.hosts[0].os_source)
+        self.assertEqual(restored.hosts[0].hardware, "")
+        self.assertEqual(restored.hosts[0].mac_shared_with, ["192.0.2.9"])
+        self.assertEqual(restored.hosts[0].mac_shared_count, 1)
+        self.assertEqual(restored.hosts[1].status, "observed")
+        self.assertIn("Constructeur MAC observé", output)
+        self.assertNotIn("Nom / fabricant", output)
+        for document in (output, svg):
+            self.assertIn("MAC partagée · 2 IP observées", document)
+            self.assertIn("192.0.2.9", document)
+            self.assertIn("ni un conflit", document)
+        self.assertIn("Cache voisin", output)
+        self.assertIn("CACHE VOISIN", svg)
+        self.assertEqual(rows[0]["MAC également observée pour"], "192.0.2.9")
+        self.assertEqual(rows[0]["Nombre d’autres IP partageant la MAC"], "1")
+        self.assertIn("ne permet pas d’identifier le matériel", rows[0]["Limite d’attribution MAC"])
+
+    def test_shared_mac_metadata_escapes_vendor_and_has_bounded_peers(self):
+        attack = '<script>alert("mac")</script>'
+        result = ScanResult(hosts=[Host(f"192.0.2.{i}", mac="02:00:00:00:00:01", vendor=attack) for i in range(1, 41)])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.html"
+            export_html(result, path)
+            output = path.read_text()
+            path = Path(directory) / "report.csv"
+            export_csv(result, path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                row = next(csv.DictReader(handle, delimiter=";"))
+        svg = topology_svg(result)
+        ET.fromstring(svg)
+        for document in (output, svg):
+            self.assertIn("MAC partagée · 40 IP observées", document)
+            self.assertNotIn("<script>", document)
+            self.assertIn("&lt;script&gt;", document)
+            self.assertIn("et 7 autre(s) IP", document)
+        self.assertEqual(row["Nombre d’autres IP partageant la MAC"], "39")
+        self.assertEqual(len(row["MAC également observée pour"].split(", ")), 32)
+        self.assertIn("et 7 autre(s) IP", row["Limite d’attribution MAC"])
+
+    def test_conflicting_printer_signals_are_prominent_without_losing_raw_fingerprint(self):
+        from hardscanner.identity import identify_host, os_conflict_summary
+
+        host = Host(
+            "192.0.2.40",
+            os="Linux 3.2 - 4.14",
+            os_accuracy=100,
+            os_source="Empreinte TCP/IP Nmap",
+            services=[
+                Service(631, name="ipp"),
+                Service(
+                    137,
+                    protocol="udp",
+                    name="netbios-ns",
+                    product="Microsoft Windows netbios-ns",
+                    os_type="Windows",
+                    cpes=["cpe:/o:microsoft:windows"],
+                ),
+                Service(
+                    161,
+                    protocol="udp",
+                    name="snmp",
+                    product="HP ETHERNET MULTI-ENVIRONMENT",
+                    scripts={"snmp-sysdescr": "HP ETHERNET MULTI-ENVIRONMENT"},
+                ),
+            ],
+        )
+        identify_host(host)
+        summary = os_conflict_summary(host)
+        self.assertIn("OS à confirmer", summary)
+        self.assertIn("Linux", summary)
+        self.assertIn("Windows", summary)
+        self.assertIn("HP", host.hardware)
+        result = ScanResult(hosts=[host])
+        original = copy.deepcopy(result)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.html"
+            export_html(result, path)
+            output = path.read_text()
+            path = Path(directory) / "report.csv"
+            export_csv(result, path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                row = next(csv.DictReader(handle, delimiter=";"))
+            path = Path(directory) / "report.json"
+            export_json(result, path)
+            restored = ScanResult.from_dict(json.loads(path.read_text()))
+        svg = topology_svg(result)
+        inventory = output.split("<h2>Inventaire</h2>", 1)[1].split("</table>", 1)[0]
+        self.assertIn(summary, inventory)
+        self.assertNotIn("Linux 3.2 - 4.14", inventory)
+        self.assertIn("Observation OS conservée", output)
+        self.assertIn("Linux 3.2 - 4.14", output)
+        self.assertIn("correspondance d’empreinte Nmap : 100 %", output)
+        ET.fromstring(svg)
+        self.assertIn(summary, svg)
+        self.assertIn("Observation OS conservée : Linux 3.2 - 4.14", svg)
+        self.assertEqual(row["OS"], summary)
+        self.assertEqual(row["Contradiction OS"], summary)
+        self.assertEqual(row["Observation OS conservée"], "Linux 3.2 - 4.14")
+        self.assertEqual(row["Correspondance empreinte Nmap (%)"], "100")
+        self.assertEqual(restored.hosts[0].os, "Linux 3.2 - 4.14")
+        self.assertEqual(restored.hosts[0].os_accuracy, 100)
+        self.assertEqual(result, original)
 
 
 if __name__ == "__main__":

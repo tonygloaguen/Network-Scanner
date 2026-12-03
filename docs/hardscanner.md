@@ -1,4 +1,4 @@
-# HardScanner 0.3.0 — guide pratique
+# HardScanner 0.3.1 — guide pratique
 
 HardScanner est une application Python avec interface graphique pour explorer les réseaux IPv4 depuis votre poste. Nmap réalise les sondes ; HardScanner présente les équipements, les services et leurs versions, les systèmes estimés, les contrôles de configuration et une carte logique exportable.
 
@@ -60,7 +60,7 @@ Charger la démonstration ne remplace jamais les cibles déjà saisies. Une sess
 5. Double-cliquer sur un équipement pour lire ses ports, versions, CPE, résultats NSE et preuves de présence.
 6. Exporter le rapport HTML, la carte SVG ou les données JSON/CSV depuis la barre latérale.
 
-Les équipements apparaissent au fur et à mesure que Nmap produit leurs fiches XML complètes. Ce n'est pas un affichage de chaque port en temps réel : un appareil encore en cours d'identification peut apparaître plus tard. Cliquer sur un en-tête du tableau pour trier les lignes ; sélectionner une ligne puis appuyer sur **Ctrl+C** pour copier son adresse IP. La recherche filtre les équipements affichés.
+Les équipements apparaissent au fur et à mesure que Nmap produit leurs fiches XML complètes. Ce n'est pas un affichage de chaque port en temps réel : un appareil encore en cours d'identification peut apparaître plus tard. Les compteurs restent **provisoires pendant l'analyse** ; ils ne décrivent pas encore tous les appareils du réseau. Cliquer sur un en-tête du tableau pour trier les lignes ; sélectionner une ligne puis appuyer sur **Ctrl+C** pour copier son adresse IP. La recherche filtre les équipements affichés.
 
 Utiliser des réseaux que vous possédez ou administrez, ou un périmètre explicitement autorisé. Un scan interroge réellement les équipements. Sur un réseau industriel, une imprimante ancienne ou un autre matériel sensible, commencer par un petit périmètre et des ports ciblés.
 
@@ -81,6 +81,8 @@ Cette version accepte les **adresses IPv4 et préfixes CIDR**, pas les noms DNS,
 | **Approfondi** (`thorough`) | Scan des ports sans exiger une réponse à la découverte préalable, avec `-Pn` | Rechercher des appareils ignorés par le ping ; plus lent sur les adresses silencieuses |
 
 Le profil Approfondi conserve les mêmes ports que l'Inventaire. Pour tester tous les ports TCP, saisir `1-65535` dans **Ports TCP**. C'est une analyse beaucoup plus longue, particulièrement sur un sous-réseau entier.
+
+Combiner Approfondi, OS, UDP, sauts et contrôles NSE augmente le travail et la durée. L'étape UDP peut ne pas avoir commencé lorsque les premiers résultats TCP apparaissent. La limite globale couvre toutes les étapes : si elle est atteinte, les résultats conservés sont partiels. Pour comparer une identification, commencer par Inventaire avec OS sur quelques IP connues, puis élargir le périmètre et les options si nécessaire.
 
 En mode privilégié, Nmap peut utiliser ARP sur le segment local et des sondes ICMP/TCP. Sans privilèges, HardScanner emploie la découverte TCP. Le bouton **Tester même sans ping** ajoute le comportement `-Pn` au profil Inventaire. Le profil Découverte accepte uniquement les cibles ; choisir Inventaire ou Approfondi pour les autres options.
 
@@ -128,13 +130,21 @@ Dans l'interface, choisir **Ouvrir un rapport JSON / XML**. Un export créé via
 
 L'option `-Pn` demande à Nmap de supposer les cibles disponibles afin de les tester. HardScanner ne transforme pas cette supposition en équipement confirmé. Les entrées du cache restent également séparées des équipements confirmés.
 
-Le profil **Découverte** recherche la présence des appareils, pas leur OS : « Non recherché » dans ce profil est normal. Choisir **Inventaire** pour examiner les services et recueillir des indices d'identité. Le système d'exploitation reste une **estimation**, avec une source explicite : empreinte Nmap, système annoncé par SMB ou RDP, ou indices des services. Le pourcentage n'est affiché que pour une véritable correspondance d'empreinte Nmap ; les déductions à partir des services ne reçoivent pas de pourcentage artificiel.
+Le profil **Découverte** recherche la présence des appareils, pas leur OS : « Non recherché » dans ce profil est normal. Choisir **Inventaire** pour examiner les services et recueillir des indices d'identité. Le système d'exploitation reste une **estimation**, avec une source explicite : empreinte Nmap, système annoncé par SMB ou RDP, ou indices des services. Le pourcentage mesure une **correspondance d'empreinte Nmap**, pas la probabilité que la version affichée soit réellement installée. Même 100 % ne garantit pas une version exacte : une pile réseau ou un équipement intermédiaire peut présenter une empreinte similaire. Les déductions à partir des services ne reçoivent pas de pourcentage artificiel.
 
 L'inventaire interroge les services d'identité avec `smb-os-discovery`, `rdp-ntlm-info` et `nbstat`, indépendamment de la case **Contrôles NSE**. Lorsque l'étape UDP est activée, elle ajoute également `snmp-info` et `snmp-sysdescr` sur les services concernés. Ces scripts ne nécessitent pas de compte fourni par l'utilisateur. Ils peuvent révéler un nom de machine ou un système lorsque le service autorise cette réponse. Des ports SMB ou RDP ouverts ne suffisent jamais à conclure « Windows » : Samba et xrdp peuvent fonctionner sous Linux. Une version NTLM commune à plusieurs éditions de Windows ne permet pas de choisir arbitrairement entre Windows client et Windows Server.
 
 Cocher **OS (admin)** ajoute la comparaison des empreintes TCP/IP. HardScanner ne limite plus cette tentative aux seuls hôtes ayant déjà répondu sur un port ouvert et un port fermé. Ces conditions restent néanmoins favorables à Nmap : une empreinte peut manquer ou rester ambiguë malgré les droits administrateur. Une déclaration explicite du système par SMB peut remplacer une empreinte de correspondance inférieure à 90 % ; l'empreinte initiale et son pourcentage restent dans les observations. Les indices contradictoires sont conservés dans les détails de l'équipement.
 
+Lorsque les familles de systèmes se contredisent — par exemple une empreinte Linux et un service NetBIOS identifié comme Windows — la synthèse affiche **OS à confirmer**, avec les familles en désaccord et la mention **indices divergents**, même si l'empreinte Nmap affiche 100 %. Les observations originales et leur pourcentage restent disponibles dans les détails et les exports. Une implémentation de protocole compatible Windows ne prouve pas qu'un PC Windows se trouve à cette adresse.
+
+Le matériel peut néanmoins être mieux décrit par des indices indépendants : une description SNMP HP accompagnée d'un service d'impression identifié peut indiquer un équipement d'impression HP probable. Cela ne détermine ni son modèle précis ni son système embarqué. Un numéro de port ou un nom d'hôte seul ne suffit pas à ce classement.
+
 Le **matériel** est distingué du **système**. Un fabricant MAC Raspberry Pi constitue un indice matériel ; un nom `raspberrypi` seul reste une indication probable. Aucun de ces indices ne prouve l'installation de Raspberry Pi OS : l'appareil peut utiliser Debian, Ubuntu ou une autre distribution. Une interface réseau remplacée, une MAC masquée ou un routeur entre les deux machines peut rendre cet indice indisponible. Les rapports conservent séparément l'estimation matérielle et sa source.
+
+La colonne **Constructeur MAC observé** décrit l'adresse MAC visible depuis le poste de scan, pas nécessairement le fabricant de l'appareil correspondant à l'IP. Un répéteur Wi-Fi ou un proxy ARP peut masquer les adresses des appareils derrière lui ; une interface peut aussi porter plusieurs IP. Les interfaces virtuelles peuvent afficher le nom d'un constructeur de plateforme de virtualisation sans identifier le système invité.
+
+Quand la même MAC est observée pour plusieurs IP, HardScanner affiche **MAC partagée**, conserve chaque IP comme une entrée distincte et ne déduit plus le matériel de ces appareils à partir de cette seule MAC. Les détails et exports donnent le nombre total d'IP concernées et jusqu'à 32 autres adresses. Une entrée du cache voisin reste une observation, pas une présence actuelle confirmée. Par exemple, `192.0.2.7` et `192.0.2.9` peuvent partager une MAC visible tout en désignant des équipements distincts. Ce rapprochement ne prouve ni le trajet à travers un répéteur précis ni un conflit d'adresses IP ; aucun lien physique n'est ajouté à la carte sur cette seule base.
 
 Les produits et versions sont ceux que les services exposent. Une bannière peut être masquée ou modifiée, et un éditeur peut avoir rétroporté des correctifs sans changer la version apparente. Une version seule ne démontre donc pas une vulnérabilité.
 

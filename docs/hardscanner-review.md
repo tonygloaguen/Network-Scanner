@@ -1,4 +1,4 @@
-# Revue technique — Network Mapper vers HardScanner 0.3.0
+# Revue technique — Network Mapper vers HardScanner 0.3.1
 
 Cette note distingue le code historique `network_mapper.py` du nouveau paquet `hardscanner`. L'ancien CLI est conservé. Les constats ci-dessous décrivent sa version examinée, pas des corrections appliquées rétroactivement à toutes ses fonctions.
 
@@ -26,7 +26,7 @@ Le projet historique apporte néanmoins des éléments utiles : normalisation MA
 | `models.py` | Objets structurés `Network`, `Host`, `Service`, `Finding`, `ScanOptions`, `ScanResult` et sérialisation |
 | `discovery.py` | Lecture locale des interfaces, routes et voisins ; aucun scan implicite ; préfixes conservés |
 | `scanner.py` | Validation des cibles et ports, commandes Nmap explicites, processus annulable, lecture progressive du XML et preuves de présence |
-| `identity.py` | Estimation du système à partir des empreintes et services, matériel distinct, provenance et contradictions conservées |
+| `identity.py` | Estimation du système à partir des empreintes et services, matériel distinct, corrélation des MAC partagées, provenance et contradictions conservées |
 | `elevation.py` / `_elevated.py` | Relancement Linux proposé à l'utilisateur, authentification système, transfert privé des réglages et résultats, confirmation de démarrage |
 | `audit.py` | Interprétation prudente des services et scripts ; distinction des états NSE positifs et négatifs |
 | `reporting.py` | Rapports HTML autonomes, carte SVG, exports JSON et CSV ; échappement des données reçues |
@@ -64,9 +64,19 @@ La GUI propose un relancement administrateur sous Linux lorsque l'utilisateur s�
 
 Les tests automatisés du relancement simulent l'authentification et le démarrage : ils n'accordent aucun privilège et ne valident pas tous les agents Polkit, bureaux Linux ou configurations d'affichage. Une vérification interactive dans la session de l'utilisateur reste nécessaire.
 
+## Attribution des MAC dans la version 0.3.1
+
+Les champs `mac_shared_with` et `mac_shared_count` signalent plusieurs IP associées à la même adresse MAC normalisée. Le compteur concerne les **autres IP**, la liste est plafonnée à 32 adresses pour éviter une croissance quadratique des rapports. Les anciennes données sans ces champs restent lisibles. La corrélation conserve les adresses IP séparées, ainsi que leur statut de présence et leurs services ; une entrée du cache voisin ne confirme pas une machine supplémentaire.
+
+Le constructeur décrit la MAC observée, qui peut appartenir à un intermédiaire réseau. Une MAC partagée empêche d'attribuer automatiquement ce constructeur au matériel de chaque IP, notamment Raspberry Pi. Répéteur, proxy ARP, interface virtuelle et interface portant plusieurs IP sont des explications possibles ; aucun lien physique ni conflit d'IP n'est déduit. Les rapports HTML/SVG/CSV affichent l'ambiguïté, les IP associées et les sources, avec échappement des données distantes. Les exports corrèlent aussi les anciens rapports sur une copie, sans modifier les observations affichées ni recalculer leur système d'exploitation.
+
+Les pourcentages Nmap sont présentés comme des correspondances d'empreintes et non comme une probabilité ni une garantie de version précise. Pendant l'analyse, les compteurs restent provisoires ; seules les fiches XML complètes reçues sont disponibles. La sélection de toutes les options sur un sous-réseau peut épuiser la limite globale avant les étapes suivantes.
+
+Une contradiction entre familles d'OS est signalée dans la synthèse plutôt que masquée par un fort pourcentage d'empreinte. Les observations et leur pourcentage sont conservés séparément. Les noms de services compatibles Windows, notamment NetBIOS, ne deviennent pas une preuve de PC Windows. Une description SNMP HP corroborée par un service d'impression identifié peut renseigner le matériel probable, sans inventer de modèle ni de version d'OS embarqué.
+
 ## Portée et suites possibles
 
-La version 0.3.0 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
+La version 0.3.1 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
 
 Les extensions utiles seraient l'import de baux DHCP et de tables ARP des routeurs, puis SNMP/LLDP pour les liens physiques, l'historique comparatif des scans, IPv6 et une corrélation CVE fondée sur des identifiants fiables et des avis éditeur. Chacune doit conserver la provenance et le niveau de confiance des informations.
 

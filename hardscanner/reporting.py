@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import csv
 import html
 import io
@@ -12,6 +13,7 @@ import re
 import shlex
 from pathlib import Path
 
+from .identity import correlate_mac_addresses, os_conflict_summary
 from .models import Host, ScanResult, Service
 
 SEVERITY_LABELS = {
@@ -24,6 +26,14 @@ SEVERITY_LABELS = {
 SEVERITY_COLORS = {"critical": "#b91c1c", "high": "#b91c1c", "medium": "#a16207", "low": "#2563eb", "info": "#64748b"}
 STATUS_LABELS = {"up": "Confirmé", "unconfirmed": "Non confirmé", "down": "Sans réponse", "observed": "Cache voisin"}
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _report_result(result: ScanResult) -> ScanResult:
+    # Older saved reports lack shared-MAC metadata. Correlate on a copy so
+    # exporting never modifies the displayed result or its OS declarations.
+    prepared = copy.deepcopy(result)
+    correlate_mac_addresses(prepared.hosts)
+    return prepared
 
 
 def _escape(value: object) -> str:
@@ -43,16 +53,36 @@ def _ip_sort(host: Host) -> tuple:
         return (9, host.ip)
 
 
-def _os_label(host: Host) -> str:
+def _os_observation_label(host: Host) -> str:
     label = host.os or "Système non identifié"
     if host.os and host.os_accuracy:
-        label += f" — empreinte Nmap : {host.os_accuracy} %"
+        label += f" — correspondance d’empreinte Nmap : {host.os_accuracy} %"
     return label
+
+
+def _os_label(host: Host) -> str:
+    return os_conflict_summary(host) or _os_observation_label(host)
 
 
 def _os_source(host: Host) -> str:
     # Older reports have no explicit source; their percentage was a Nmap match.
     return host.os_source or ("Empreinte Nmap" if host.os_accuracy else "Source non enregistrée")
+
+
+def _mac_notice(host: Host) -> str:
+    if not host.mac_shared_count:
+        return ""
+    peers = ", ".join(host.mac_shared_with)
+    remaining = host.mac_shared_count - len(host.mac_shared_with)
+    if remaining > 0:
+        peers += f" et {remaining} autre(s) IP"
+    return (
+        "Même MAC observée pour : "
+        + peers
+        + ". Le constructeur de cette MAC ne permet pas d’identifier le matériel de chaque IP. "
+        "Un répéteur, un proxy ARP, une interface virtuelle ou plusieurs IP sur une même interface sont possibles ; "
+        "cela ne prouve ni un lien physique ni un conflit d’adresses IP."
+    )
 
 
 def _groups(result: ScanResult) -> list[tuple[str, str, list[Host]]]:
@@ -93,9 +123,10 @@ def _groups(result: ScanResult) -> list[tuple[str, str, list[Host]]]:
 
 def topology_svg(result: ScanResult) -> str:
     """Return a self-contained SVG; edges are membership, never inferred cables."""
+    result = _report_result(result)
     groups = _groups(result)
     width = 1120
-    height = 188 + sum(95 + math.ceil(len(hosts) / 3) * 230 for _, _, hosts in groups)
+    height = 188 + sum(95 + math.ceil(len(hosts) / 3) * 260 for _, _, hosts in groups)
     if not groups:
         height += 140
     parts = [
@@ -113,6 +144,8 @@ def topology_svg(result: ScanResult) -> str:
         "Carte logique des équipements</text>",
         '<text x="34" y="145" fill="#526277" font-size="12" font-family="Arial,sans-serif">Traits = appartenance '
         "au réseau · Aucun lien physique n’est déduit · Orange = présence non confirmée</text>",
+        '<text x="34" y="163" fill="#526277" font-size="11" font-family="Arial,sans-serif">Pourcentages = '
+        "correspondances d’empreintes Nmap, sans garantie de version exacte du système</text>",
     ]
     if result.profile == "demo":
         parts.append(
@@ -135,7 +168,7 @@ def topology_svg(result: ScanResult) -> str:
         card_top = y + 71
         for index, host in enumerate(hosts):
             column, row = index % 3, index // 3
-            x, cy = 34 + column * 358, card_top + row * 230
+            x, cy = 34 + column * 358, card_top + row * 260
             confirmed = host.status == "up"
             accent = "#0f766e" if confirmed else "#b45309"
             status = STATUS_LABELS.get(host.status, host.status)
@@ -145,24 +178,34 @@ def topology_svg(result: ScanResult) -> str:
             ports = ", ".join(f"{s.port}/{s.protocol}" for s in open_services[:5]) or "Aucun port ouvert observé"
             if len(open_services) > 5:
                 ports += f" +{len(open_services) - 5}"
-            os_text = host.os or "Système non identifié"
-            if host.os and host.os_accuracy:
-                os_text += f" (Nmap {host.os_accuracy} %)"
+            conflict = os_conflict_summary(host)
+            os_text = conflict or host.os or "Système non identifié"
+            if not conflict and host.os and host.os_accuracy:
+                os_text += f" (empreinte Nmap {host.os_accuracy} %)"
+            mac_label = (
+                f"MAC partagée · {host.mac_shared_count + 1} IP observées"
+                if host.mac_shared_count
+                else "Constructeur MAC : " + (host.vendor or "Non identifié")
+            )
             parts += [
                 "<g><title>"
                 + _escape(
                     f"{host.ip}\n{_os_label(host)}\nSource OS : {_os_source(host)}\n"
+                    f"Observation OS conservée : {_os_observation_label(host)}\n"
                     f"Matériel : {host.hardware or 'Non identifié'}\n"
-                    f"Source matériel : {host.hardware_source or 'Non observée'}"
+                    f"Source matériel : {host.hardware_source or 'Non observée'}\n"
+                    f"MAC observée : {host.mac or 'Non observée'}\n"
+                    f"Constructeur MAC observé : {host.vendor or 'Non identifié'}\n"
+                    f"{_mac_notice(host)}"
                 )
                 + "</title>",
                 f'<path d="M {x + 166} {cy - 16} V {cy}" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>',
-                f'<rect x="{x}" y="{cy}" width="336" height="204" rx="12" fill="#ffffff" stroke="#d5e0eb"/>',
-                f'<rect x="{x}" y="{cy}" width="5" height="204" rx="2" fill="{accent}"/>',
+                f'<rect x="{x}" y="{cy}" width="336" height="234" rx="12" fill="#ffffff" stroke="#d5e0eb"/>',
+                f'<rect x="{x}" y="{cy}" width="5" height="234" rx="2" fill="{accent}"/>',
                 f'<text x="{x + 18}" y="{cy + 29}" fill="#112238" font-size="17" font-weight="700" '
                 f'font-family="Arial,sans-serif">{_escape(host.ip)}</text>',
                 f'<text x="{x + 18}" y="{cy + 50}" fill="#334155" font-size="12" font-family="Arial,sans-serif">'
-                f"{_escape(_short(host.hostname or host.vendor or 'Nom non résolu', 43))}</text>",
+                f"{_escape(_short(host.hostname or 'Nom non résolu', 43))}</text>",
                 f'<text x="{x + 18}" y="{cy + 74}" fill="#526277" font-size="12" font-family="Arial,sans-serif">'
                 f"{_escape(_short(os_text, 43))}</text>",
                 f'<text x="{x + 18}" y="{cy + 92}" fill="#526277" font-size="10" font-family="Arial,sans-serif">'
@@ -172,13 +215,15 @@ def topology_svg(result: ScanResult) -> str:
                 f'<text x="{x + 18}" y="{cy + 134}" fill="#526277" font-size="10" font-family="Arial,sans-serif">'
                 f"{_escape(_short('Source : ' + (host.hardware_source or 'Non observée'), 51))}</text>",
                 f'<text x="{x + 18}" y="{cy + 159}" fill="#526277" font-size="11" font-family="Arial,sans-serif">'
+                f"{_escape(_short(mac_label, 47))}</text>",
+                f'<text x="{x + 18}" y="{cy + 187}" fill="#526277" font-size="11" font-family="Arial,sans-serif">'
                 f"{_escape(_short(ports, 47))}</text>",
-                f'<text x="{x + 18}" y="{cy + 185}" fill="{accent}" font-size="11" font-weight="700" '
+                f'<text x="{x + 18}" y="{cy + 215}" fill="{accent}" font-size="11" font-weight="700" '
                 f'font-family="Arial,sans-serif">{_escape(status.upper())} · {len(host.findings)} point(s) à '
                 f"examiner</text>",
                 "</g>",
             ]
-        y += 95 + math.ceil(len(hosts) / 3) * 230
+        y += 95 + math.ceil(len(hosts) / 3) * 260
     parts.append("</svg>")
     return "\n".join(parts)
 
@@ -215,12 +260,20 @@ def _service_table(host: Host) -> str:
 def _host_details(host: Host, index: int) -> str:
     parts = [
         f'<details class="host" id="host-{index}" open><summary>{_escape(host.ip)} <span class="muted">'
-        f"{_escape(host.hostname or host.vendor)}</span></summary>"
+        f"{_escape(host.hostname)}</span></summary>"
     ]
     if getattr(host, "timed_out", False):
         parts.append(
             '<aside class="warning"><strong>Inventaire incomplet pour cet équipement.</strong> Le délai Nmap par '
             "hôte a été atteint ; les services absents de ce rapport peuvent ne pas avoir été examinés.</aside>"
+        )
+    conflict = os_conflict_summary(host)
+    if conflict:
+        parts.append(
+            '<aside class="warning"><strong>'
+            + _escape(conflict)
+            + ".</strong> Les réponses des services et l’empreinte ne désignent pas la même famille de système. "
+            "L’observation initiale et son score sont conservés ci-dessous sans résoudre cette contradiction.</aside>"
         )
     parts.append(
         '<dl class="facts">'
@@ -230,8 +283,11 @@ def _host_details(host: Host, index: int) -> str:
                 ("Présence", STATUS_LABELS.get(host.status, host.status)),
                 ("Motif Nmap", host.reason),
                 ("Adresse MAC", host.mac),
-                ("Fabricant", host.vendor),
+                ("Constructeur MAC observé", host.vendor),
+                ("MAC également observée pour", ", ".join(host.mac_shared_with)),
+                ("Autres IP partageant cette MAC", str(host.mac_shared_count) if host.mac_shared_count else ""),
                 ("Système estimé", _os_label(host)),
+                *([("Observation OS conservée", _os_observation_label(host))] if conflict else []),
                 ("Source du système", _os_source(host) if host.os else ""),
                 ("Matériel estimé", host.hardware),
                 ("Source du matériel", host.hardware_source),
@@ -240,6 +296,8 @@ def _host_details(host: Host, index: int) -> str:
         )
         + "</dl>"
     )
+    if host.mac_shared_count:
+        parts.append('<aside class="warning"><strong>MAC partagée.</strong> ' + _escape(_mac_notice(host)) + "</aside>")
     parts.append(_service_table(host))
     if host.evidence:
         parts.append(
@@ -291,6 +349,7 @@ def _host_details(host: Host, index: int) -> str:
 
 
 def _html_report(result: ScanResult) -> str:
+    result = _report_result(result)
     confirmed = sum(host.status == "up" for host in result.hosts)
     uncertain = len(result.hosts) - confirmed
     services = sum(service.state == "open" for host in result.hosts for service in host.services)
@@ -352,7 +411,8 @@ def _html_report(result: ScanResult) -> str:
     )
     parts.append(
         '<section class="panel"><h2>Inventaire</h2><div class="table-scroll"><table><thead><tr><th>Adresse '
-        "IP</th><th>Nom / fabricant</th><th>Présence</th><th>Système estimé</th><th>Matériel estimé</th>"
+        "IP</th><th>Nom</th><th>Constructeur MAC observé</th><th>Présence</th><th>Système estimé</th>"
+        "<th>Matériel estimé</th>"
         "<th>Ports ouverts</th><th>"
         "Points de sécurité</th></tr></thead><tbody>"
     )
@@ -360,7 +420,13 @@ def _html_report(result: ScanResult) -> str:
     for index, host in enumerate(hosts):
         parts.append(
             f'<tr><td><a href="#host-{index}">{_escape(host.ip)}</a></td><td>'
-            f"{_escape(host.hostname or host.vendor or '—')}</td><td>"
+            f"{_escape(host.hostname or '—')}</td><td>{_escape(host.vendor or '—')}"
+            + (
+                f'<br><span class="mac-shared">MAC partagée · {host.mac_shared_count + 1} IP observées</span>'
+                if host.mac_shared_count
+                else ""
+            )
+            + "</td><td>"
             f"{_escape(STATUS_LABELS.get(host.status, host.status))}</td><td>"
             f'{_escape(_os_label(host))}<br><span class="muted">'
             f"{_escape(_os_source(host) if host.os else '')}</span></td><td>"
@@ -368,7 +434,7 @@ def _html_report(result: ScanResult) -> str:
             f"<td>{len(host.findings)}</td></tr>"
         )
     if not hosts:
-        parts.append('<tr><td colspan="7">Aucun équipement observé dans ce résultat.</td></tr>')
+        parts.append('<tr><td colspan="8">Aucun équipement observé dans ce résultat.</td></tr>')
     parts.append('</tbody></table></div></section><section class="panel"><h2>Détails et preuves</h2>')
     parts.extend(_host_details(host, index) for index, host in enumerate(hosts))
     parts.append(
@@ -379,9 +445,12 @@ def _html_report(result: ScanResult) -> str:
         "exposées par les services. Une bannière ou un numéro de version ne prouve pas une vulnérabilité ; des "
         "correctifs peuvent être rétroportés.</li><li>Le système estimé provient d’une empreinte Nmap ou "
         "d’indices des services ; sa source est indiquée. Un pourcentage concerne uniquement une "
-        "correspondance d’empreinte Nmap, pas une certitude absolue.</li><li>Le matériel et le système sont "
+        "correspondance d’empreinte Nmap, pas une probabilité ni une garantie de version exacte.</li><li>Le matériel "
+        "et le système sont "
         "distincts : identifier un Raspberry Pi ne permet pas de connaître sa distribution Linux. Un "
-        "fabricant MAC identifie une interface, et un nom d’hôte reste un indice déclaratif.</li><li>Les scripts "
+        "constructeur MAC décrit l’adresse observée, qui peut être celle d’un intermédiaire réseau. Une MAC "
+        "partagée entre plusieurs IP ne prouve ni leur lien physique ni un conflit d’IP. Un nom d’hôte reste "
+        "un indice déclaratif.</li><li>Les scripts "
         "choisis vérifient un périmètre limité. L’absence de résultat ne signifie pas l’absence de "
         "vulnérabilité.</li><li>Un réseau adjacent doit disposer d’une route et autoriser les sondes. ARP ne "
         "traverse pas les routeurs.</li></ul></section>"
@@ -408,6 +477,7 @@ def export_svg(result: ScanResult, path: str | Path) -> None:
 
 
 def export_json(result: ScanResult, path: str | Path) -> None:
+    result = _report_result(result)
     Path(path).write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -421,6 +491,7 @@ def _csv_safe(value: object) -> str:
 
 def export_csv(result: ScanResult, path: str | Path) -> None:
     """One host/service per row, retaining hosts with no observed service."""
+    result = _report_result(result)
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, delimiter=";")
     partial = (
@@ -435,7 +506,7 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
             "Nom",
             "Présence",
             "MAC",
-            "Fabricant",
+            "Constructeur MAC observé",
             "OS",
             "Correspondance empreinte Nmap (%)",
             "Port",
@@ -450,6 +521,11 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
             "Matériel estimé",
             "Source matériel",
             "OS annoncé par le service",
+            "MAC également observée pour",
+            "Nombre d’autres IP partageant la MAC",
+            "Limite d’attribution MAC",
+            "Observation OS conservée",
+            "Contradiction OS",
             "Délai hôte atteint",
             "Analyse partielle",
         ]
@@ -463,7 +539,7 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
                 STATUS_LABELS.get(host.status, host.status),
                 host.mac,
                 host.vendor,
-                host.os,
+                os_conflict_summary(host) or host.os,
                 host.os_accuracy if host.os and host.os_accuracy else "",
             ]
             row += (
@@ -486,6 +562,11 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
                     host.hardware,
                     host.hardware_source,
                     service.os_type if service else "",
+                    ", ".join(host.mac_shared_with),
+                    host.mac_shared_count,
+                    _mac_notice(host),
+                    host.os,
+                    os_conflict_summary(host),
                 ]
             )
             row.append("Oui" if getattr(host, "timed_out", False) else "Non")
@@ -561,6 +642,13 @@ margin:24px 0;
 overflow:hidden}
 .muted{color:var(--muted);
 font-size:13px}
+.mac-shared{display:inline-block;
+color:#7a4916;
+background:#fff7e8;
+border-radius:5px;
+padding:2px 6px;
+margin-top:5px;
+font-size:11px}
 .warning{border:1px solid #f3d09c;
 border-radius:12px;
 background:#fff7e8;

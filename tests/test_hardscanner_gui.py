@@ -332,6 +332,133 @@ class GuiTests(unittest.TestCase):
         self.assertIn("empreinte Nmap 98 %", details)
         self.assertNotIn("Raspberry Pi OS", details)
 
+    def test_shared_mac_does_not_merge_hosts_or_identify_both_as_raspberry_pi(self):
+        from hardscanner.gui import host_text
+        from hardscanner.models import Host, ScanResult
+
+        hosts = [
+            Host(
+                "192.0.2.7",
+                mac="DC:A6:32:00:00:01",
+                vendor="Raspberry Pi Trading Ltd",
+                os="Linux 6.x",
+                os_accuracy=98,
+            ),
+            Host(
+                "192.0.2.20",
+                mac="dc:a6:32:00:00:01",
+                vendor="Raspberry Pi Trading Ltd",
+                status="observed",
+            ),
+        ]
+        self.app.set_result(ScanResult(hosts=hosts))
+        self.assertEqual(len(self.app.hosts_tree.get_children()), 2)
+        self.assertEqual(self.app.metrics[0].get(), "1")
+        self.assertEqual(self.app.hosts_tree.heading("mac", "text"), "MAC observée")
+        self.assertEqual(self.app.hosts_tree.heading("vendor", "text"), "Constructeur MAC")
+        self.assertEqual(hosts[0].mac_shared_with, ["192.0.2.20"])
+        self.assertEqual(hosts[1].mac_shared_with, ["192.0.2.7"])
+        for index, host in enumerate(hosts):
+            self.assertEqual(host.hardware, "")
+            self.assertEqual(host.mac_shared_count, 1)
+            self.assertEqual(self.app.hosts_tree.set(str(index), "mac"), host.mac)
+            self.assertIn("MAC partagée", self.app.hosts_tree.set(str(index), "vendor"))
+            self.assertIn("Raspberry Pi Trading Ltd", self.app.hosts_tree.set(str(index), "vendor"))
+        self.assertEqual(self.app.hosts_tree.set("1", "status"), "Cache voisin")
+        self.assertIn("empreinte", self.app.hosts_tree.set("0", "os"))
+        details = host_text(hosts[0])
+        self.assertIn("Constructeur MAC", details)
+        self.assertIn("192.0.2.20", details)
+        self.assertIn("MAC partagée", details)
+        self.assertEqual(hosts[0].mac, "DC:A6:32:00:00:01")
+        self.app.query.set("192.0.2.20")
+        self.assertEqual(len(self.app.hosts_tree.get_children()), 2)
+
+    def test_live_progress_keeps_stage_original_deadline_and_provisional_status(self):
+        from hardscanner.models import Host, ScanResult
+
+        ready = threading.Event()
+        host = Host("127.0.0.1", reason="syn-ack")
+
+        def fake_scan(options, callback, cancel_event, *, on_hosts):
+            callback("stage", "UDP · étape 2/2")
+            on_hosts([host])
+            ready.set()
+            cancel_event.wait(5)
+            return ScanResult(
+                targets=["127.0.0.1"], hosts=[host], cancelled=True, partial=True, finished_at="2026-12-03T17:00:00Z"
+            )
+
+        self.app.targets.insert("1.0", "127.0.0.1")
+        self.app.timeout.set("900")
+        with (
+            patch("hardscanner.gui.run_scan", side_effect=fake_scan),
+            patch("hardscanner.gui.resolve_nmap", return_value="nmap"),
+        ):
+            self.app.start_scan()
+            self.assertTrue(ready.wait(1))
+            self.app.timeout.set("9999")  # Editing the next scan must not change this scan's deadline.
+            deadline = time.monotonic() + 2
+            while "UDP" not in self.app.state.get() and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(0.01)
+            self.app.events.put(("phase", "1 équipement confirmé · analyse en cours"))
+            self.app._poll()
+            self.assertIn("UDP", self.app.state.get())
+            self.assertIn("2/2", self.app.state.get())
+            self.assertIn("15:00", self.app.state.get())
+            self.assertIn("provisoire", self.app.state.get())
+            self.assertNotIn("Analyse terminée", self.app.state.get())
+            self.assertEqual(self.app.metrics[0].get(), "1")
+            self.app.stop_scan()
+            deadline = time.monotonic() + 3
+            while self.app._busy() and time.monotonic() < deadline:
+                self.root.update()
+                time.sleep(0.01)
+        self.assertFalse(self.app._busy())
+        self.assertTrue(self.app.result.cancelled)
+
+    def test_conflicting_windows_service_does_not_hide_linux_fingerprint_or_printer_identity(self):
+        from hardscanner.gui import host_text
+        from hardscanner.models import Host, ScanResult, Service
+
+        host = Host(
+            "192.0.2.20",
+            hostname="HPTEST",
+            os="Linux 3.2 - 4.14",
+            os_accuracy=100,
+            services=[
+                Service(631, name="ipp"),
+                Service(
+                    137,
+                    protocol="udp",
+                    name="netbios-ns",
+                    product="Microsoft Windows netbios-ns",
+                    os_type="Windows",
+                    cpes=["cpe:/o:microsoft:windows"],
+                ),
+                Service(
+                    161,
+                    protocol="udp",
+                    name="snmp",
+                    scripts={"snmp-sysdescr": "HP ETHERNET MULTI-ENVIRONMENT,MODEL:OfficeJet Test,S/N:TEST"},
+                ),
+            ],
+        )
+        self.app.set_result(ScanResult(hosts=[host]))
+        displayed_os = self.app.hosts_tree.set("0", "os")
+        self.assertIn("OS à confirmer", displayed_os)
+        self.assertIn("Linux", displayed_os)
+        self.assertIn("Windows", displayed_os)
+        self.assertIn("indices divergents", displayed_os)
+        self.assertEqual(self.app.hosts_tree.set("0", "hardware"), "Équipement d’impression HP")
+        self.assertEqual((host.os, host.os_accuracy), ("Linux 3.2 - 4.14", 100))
+        details = host_text(host)
+        self.assertIn("Linux 3.2 - 4.14", details)
+        self.assertIn("empreinte Nmap 100 %", details)
+        self.assertIn("Microsoft Windows netbios-ns", details)
+        self.assertIn("Équipement d’impression HP", details)
+
     def test_live_result_and_cancellation_are_saved(self):
         from hardscanner.models import Host, ScanResult, Service
         from hardscanner.storage import list_scans

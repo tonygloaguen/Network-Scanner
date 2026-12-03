@@ -17,7 +17,7 @@ from .audit import analyze_host
 from .demo import demo_result
 from .discovery import detect_environment
 from .elevation import PendingRestart, start_restart
-from .identity import identify_host
+from .identity import identify_hosts, os_conflict_summary
 from .importing import import_nmap_xml
 from .models import Host, Network, ScanOptions, ScanResult
 from .reporting import export_csv, export_html, export_json, export_svg
@@ -45,7 +45,7 @@ def host_text(host) -> str:
         "─" * 55,
         f"Adresse : {host.ip}  |  {STATUS.get(host.status, host.status)}",
         f"Preuve Nmap : {host.reason or 'non disponible'}",
-        f"MAC : {host.mac or 'inconnue'}  |  Fabricant : {host.vendor or 'inconnu'}",
+        f"MAC observée : {host.mac or 'inconnue'}  |  Constructeur MAC : {host.vendor or 'inconnu'}",
         f"OS : {host.os or 'indéterminé'}" + (f" · empreinte Nmap {host.os_accuracy} %" if host.os_accuracy else ""),
         f"Source OS : {host.os_source or 'aucun indice exploitable'}",
         f"Matériel : {host.hardware or 'indéterminé'}",
@@ -54,6 +54,28 @@ def host_text(host) -> str:
         "",
         "SERVICES / PORTS",
     ]
+    conflict = os_conflict_summary(host)
+    if conflict:
+        lines[2:2] = [
+            conflict,
+            "Consultez les sources ci-dessous : une réponse de service ne certifie pas l'OS hôte.",
+            "",
+        ]
+    if host.os_accuracy:
+        lines += [
+            "Le pourcentage indique la correspondance d'empreinte Nmap, pas une vérification de la version installée."
+        ]
+    if host.mac_shared_count:
+        others = ", ".join(host.mac_shared_with)
+        remaining = host.mac_shared_count - len(host.mac_shared_with)
+        if remaining > 0:
+            others += f" ; et {remaining} autre(s) IP"
+        lines += [
+            f"MAC partagée avec : {others}",
+            "Le constructeur de cette MAC ne permet pas d'identifier le matériel de chaque IP. "
+            "Relais, proxy ARP, interfaces virtuelles ou plusieurs IP sur une même interface sont possibles. "
+            "Cela ne prouve ni un conflit IP ni un lien physique.",
+        ]
     if host.timed_out:
         lines += ["ATTENTION : délai dépassé pour cet équipement, inventaire incomplet."]
     if host.evidence:
@@ -109,6 +131,8 @@ class Application:
         self.closing = False
         self.running = False
         self.scan_started = 0.0
+        self.scan_timeout = 900
+        self.scan_stage = "Préparation"
         self.live_lock = threading.Lock()
         self.live_hosts: list[Host] | None = None
         self.network_detection_running = False
@@ -367,9 +391,10 @@ class Application:
             ("status", "Présence", 105),
             ("ip", "Adresse IP", 124),
             ("hostname", "Nom", 170),
-            ("os", "Système estimé", 170),
-            ("hardware", "Matériel estimé", 155),
-            ("vendor", "Fabricant", 120),
+            ("os", "Système estimé", 260),
+            ("hardware", "Matériel estimé", 190),
+            ("mac", "MAC observée", 155),
+            ("vendor", "Constructeur MAC", 170),
             ("ports", "Ports ouverts", 160),
         ]
         self.hosts_tree = self._tree(equipment, columns)
@@ -835,6 +860,8 @@ class Application:
         self.demo_session = False
         self._save_preferences()
         self.scan_started = time.monotonic()
+        self.scan_timeout = options.timeout
+        self.scan_stage = "Préparation"
         self.query.set("")
         self.result = ScanResult(
             targets=validate_targets(options.targets),
@@ -928,6 +955,9 @@ class Application:
                     self.progress.stop()
                     self.start_button.configure(state="normal")
                     self.stop_button.configure(state="disabled")
+                elif kind == "stage":
+                    self.scan_stage = str(payload)
+                    self._log(payload)
                 else:
                     self._log(payload)
                     if kind == "phase":
@@ -937,7 +967,9 @@ class Application:
         if self.running and not self.cancel.is_set():
             elapsed = int(time.monotonic() - self.scan_started)
             self.state.set(
-                f"Analyse en cours · {elapsed // 60:02}:{elapsed % 60:02} · {len(self.result.hosts)} adresse(s)"
+                f"{self.scan_stage} · {elapsed // 60:02}:{elapsed % 60:02} / "
+                f"{self.scan_timeout // 60:02}:{self.scan_timeout % 60:02} · "
+                f"{len(self.result.hosts)} IP · provisoire"
             )
         if self.closing and not self._busy():
             self.root.destroy()
@@ -952,8 +984,7 @@ class Application:
         self.set_result(result)
 
     def set_result(self, result, live=False):
-        for host in result.hosts:
-            identify_host(host)
+        identify_hosts(result.hosts)
         self.result = result
         confirmed = [h for h in result.hosts if h.status == "up"]
         values = [
@@ -985,9 +1016,20 @@ class Application:
             for warning in result.warnings:
                 self._log("NOTE : " + warning)
         self._draw_map()
+        shared = sum(host.mac_shared_count > 0 for host in result.hosts)
+        conflicts = sum(bool(os_conflict_summary(host)) for host in result.hosts)
+        notes = []
+        if live:
+            notes.append("Résultats provisoires : d'autres équipements peuvent encore apparaître.")
+        if shared:
+            notes.append(f"{shared} IP avec MAC partagée : le constructeur MAC n'identifie pas chaque appareil.")
+        if conflicts:
+            notes.append(f"{conflicts} équipement(s) avec indices OS divergents : consultez les sources.")
+        notes += result.warnings[:2]
         self.footnote.set(
-            " | ".join(result.warnings[:2])
-            or "Le silence d'une IP ne prouve pas son absence. OS estimés ; contrôles limités aux services visibles."
+            " | ".join(notes)
+            or "OS : correspondances d'empreintes et indices, versions non certifiées. "
+            "Le silence ne prouve pas l'absence."
         )
 
     def _populate_hosts(self):
@@ -1011,7 +1053,11 @@ class Application:
             ports = ", ".join(f"{s.port}/{s.protocol}" for s in host.services if s.state == "open")
             system = host.os or ("Non recherché" if self.result.profile == "discovery" else "Indéterminé")
             if host.os_accuracy:
-                system += f" ({host.os_accuracy} %)"
+                system += f" (empreinte {host.os_accuracy} %)"
+            system = os_conflict_summary(host) or system
+            vendor = host.vendor or "Inconnu"
+            if host.mac_shared_count:
+                vendor += " [MAC partagée]"
             self.hosts_tree.insert(
                 "",
                 "end",
@@ -1023,7 +1069,8 @@ class Application:
                     host.hostname or "—",
                     system,
                     host.hardware or "—",
-                    host.vendor or "—",
+                    host.mac or "—",
+                    vendor,
                     ports or "—",
                 ),
             )
@@ -1092,7 +1139,10 @@ class Application:
                 canvas.create_text(
                     x + 16,
                     top + 76,
-                    text=f"{STATUS.get(host.status, host.status)} · {count} service(s)",
+                    text=(
+                        f"{STATUS.get(host.status, host.status)} · {count} service(s)"
+                        + (" · MAC partagée" if host.mac_shared_count else "")
+                    ),
                     anchor="w",
                     fill=color,
                     font=("DejaVu Sans", 9),
