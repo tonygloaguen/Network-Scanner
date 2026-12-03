@@ -4,19 +4,24 @@ import ipaddress
 import json
 import queue
 import shlex
-import shutil
 import threading
+import time
 import tkinter as tk
+from contextlib import suppress
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
+from . import __version__
 from .audit import analyze_host
 from .demo import demo_result
-from .discovery import detect_networks, read_neighbors
+from .discovery import detect_environment
+from .importing import import_nmap_xml
 from .models import Host, Network, ScanOptions, ScanResult
 from .reporting import export_csv, export_html, export_json, export_svg
-from .scanner import build_commands, parse_nmap_xml, run_scan
+from .scanner import build_commands, resolve_nmap, run_scan, validate_targets
+from .storage import list_scans, load_scan, load_settings, save_scan, save_settings
+from .workflow import enrich_result
 
 BG = "#f3f6fa"
 NAVY = "#10243a"
@@ -44,6 +49,10 @@ def host_text(host) -> str:
         "",
         "SERVICES / PORTS",
     ]
+    if host.timed_out:
+        lines += ["ATTENTION : délai dépassé pour cet équipement, inventaire incomplet."]
+    if host.evidence:
+        lines += ["Preuves : " + " ; ".join(host.evidence), ""]
     for s in host.services:
         lines += [f"{s.port}/{s.protocol}  {s.state}  {s.name}  {s.product} {s.version} {s.extra}".strip()]
         lines += [f"  CPE : {c}" for c in s.cpes]
@@ -65,11 +74,16 @@ def host_text(host) -> str:
 
 
 class Application:
-    def __init__(self, root: tk.Tk, demo: bool = False):
+    def __init__(self, root: tk.Tk, demo: bool = False, state_dir: Path | None = None, nmap_path: str | None = None):
         self.root = root
-        root.title("HardScanner — Explorateur réseau")
-        root.geometry("1440x920")
-        root.minsize(1120, 740)
+        self.state_dir = state_dir
+        self.demo_session = demo
+        self.settings = load_settings(state_dir)
+        if nmap_path:
+            self.settings["nmap_path"] = nmap_path
+        root.title(f"HardScanner {__version__} — Explorateur réseau")
+        root.geometry(f"{min(1440, root.winfo_screenwidth() - 40)}x{min(920, root.winfo_screenheight() - 80)}")
+        root.minsize(1120, 680)
         root.configure(bg=BG)
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.cancel = threading.Event()
@@ -77,8 +91,21 @@ class Application:
         self.result = ScanResult()
         self.networks: list[Network] = []
         self.closing = False
+        self.running = False
+        self.scan_started = 0.0
+        self.live_lock = threading.Lock()
+        self.live_hosts: list[Host] | None = None
+        self.network_detection_running = False
+        self.diagnostic: dict = {}
+        self.sort_column = "ip"
+        self.sort_reverse = False
+        self.nmap_path = tk.StringVar(value=self.settings.get("nmap_path", "nmap"))
+        self.host_timeout = tk.StringVar(value=str(self.settings.get("host_timeout", 0)))
+        self.version_intensity = tk.StringVar(value=str(self.settings.get("version_intensity", 7)))
         self._style()
         self._build()
+        if not demo:
+            self._restore_settings()
         root.protocol("WM_DELETE_WINDOW", self._close)
         root.after(100, self._poll)
         if demo:
@@ -128,7 +155,7 @@ class Application:
         )
         self.environment = tk.Label(
             sidebar,
-            text="Moteur Nmap disponible" if shutil.which("nmap") else "Nmap à installer pour scanner",
+            text="Moteur Nmap disponible" if resolve_nmap(self.nmap_path.get()) else "Nmap à installer pour scanner",
             wraplength=207,
             justify="left",
             bg="#1a354c",
@@ -140,13 +167,15 @@ class Application:
         self.environment.pack(fill="x", padx=20)
         tk.Label(
             sidebar,
-            text="1   Définir les réseaux\n\n2   Choisir l'analyse\n\n3   Explorer les résultats",
+            text="Définir · Analyser · Explorer",
             bg=NAVY,
             fg="#dae5ef",
             justify="left",
             font=("DejaVu Sans", 11),
-        ).pack(anchor="w", padx=26, pady=30)
+        ).pack(anchor="w", padx=26, pady=18)
         for title, action in [
+            ("Réglages et diagnostic", self.preferences),
+            ("Historique des analyses", self.open_history),
             ("Charger la démonstration", self.load_demo),
             ("Ouvrir un rapport JSON / XML", self.import_result),
             ("Exporter un rapport HTML", lambda: self.export("html")),
@@ -212,6 +241,7 @@ class Application:
             setup, textvariable=self.profile, values=list(PROFILES), state="readonly", width=37
         )
         self.profile_combo.grid(row=1, column=1, sticky="ew", padx=(18, 0))
+        self.profile_combo.bind("<<ComboboxSelected>>", self._profile_changed)
         ttk.Label(
             setup,
             text="Ex. 192.168.1.0/24, 172.16.50.10 · 4 096 adresses maximum",
@@ -228,6 +258,7 @@ class Application:
         self.udp = tk.BooleanVar()
         self.trace = tk.BooleanVar()
         self.audit = tk.BooleanVar()
+        self.option_checks = []
         for i, (label, var) in enumerate(
             [
                 ("Tester même sans ping", self.skip),
@@ -237,12 +268,15 @@ class Application:
                 ("Contrôles NSE", self.audit),
             ]
         ):
-            ttk.Checkbutton(options, text=label, variable=var).grid(row=0, column=i, sticky="w", padx=(0, 14), pady=4)
+            check = ttk.Checkbutton(options, text=label, variable=var)
+            check.grid(row=0, column=i, sticky="w", padx=(0, 14), pady=4)
+            self.option_checks.append(check)
         tuning = ttk.Frame(body)
         tuning.pack(fill="x", pady=(5, 8))
         ttk.Label(tuning, text="Ports TCP :").pack(side="left")
         self.ports = tk.StringVar()
-        ttk.Entry(tuning, textvariable=self.ports, width=20).pack(side="left", padx=8)
+        self.ports_entry = ttk.Entry(tuning, textvariable=self.ports, width=20)
+        self.ports_entry.pack(side="left", padx=8)
         ttk.Label(
             tuning, text="vide = 1 000 principaux · 1-65535 = tous", foreground=MUTED, font=("DejaVu Sans", 9)
         ).pack(side="left")
@@ -306,8 +340,11 @@ class Application:
             ("ports", "Ports ouverts", 160),
         ]
         self.hosts_tree = self._tree(equipment, columns)
+        for key, title, _width in columns:
+            self.hosts_tree.heading(key, text=title, command=lambda column=key: self._sort_hosts(column))
         self.hosts_tree.bind("<Double-1>", self.show_host)
         self.hosts_tree.bind("<Return>", self.show_host)
+        self.hosts_tree.bind("<Control-c>", self.copy_selected_ip)
         self.hosts_tree.tag_configure("unconfirmed", foreground=MUTED)
         self.hosts_tree.tag_configure("observed", foreground=AMBER)
 
@@ -376,19 +413,220 @@ class Application:
     def _log(self, text):
         self.logs.configure(state="normal")
         self.logs.insert("end", str(text) + "\n")
+        if int(self.logs.index("end-1c").split(".")[0]) > 5000:
+            self.logs.delete("1.0", "1000.0")
         self.logs.see("end")
         self.logs.configure(state="disabled")
 
+    def _restore_settings(self):
+        value = self.settings
+        self.targets.insert("1.0", value.get("targets", ""))
+        selected = next((label for label, key in PROFILES.items() if key == value.get("profile")), None)
+        if selected:
+            self.profile.set(selected)
+        self.ports.set(value.get("ports", ""))
+        self.timeout.set(str(value.get("timeout", 900)))
+        for key, var in [
+            ("skip_discovery", self.skip),
+            ("os_detection", self.os_detection),
+            ("udp", self.udp),
+            ("traceroute", self.trace),
+            ("audit", self.audit),
+        ]:
+            var.set(value.get(key, False))
+        self._profile_changed()
+
+    def _save_preferences(self):
+        if self.demo_session:
+            return
+        value = {
+            "targets": self.targets.get("1.0", "end").strip(),
+            "profile": PROFILES[self.profile.get()],
+            "ports": self.ports.get().strip(),
+            "nmap_path": self.nmap_path.get().strip(),
+            "skip_discovery": self.skip.get(),
+            "os_detection": self.os_detection.get(),
+            "udp": self.udp.get(),
+            "traceroute": self.trace.get(),
+            "audit": self.audit.get(),
+        }
+        for key, var in [
+            ("timeout", self.timeout),
+            ("host_timeout", self.host_timeout),
+            ("version_intensity", self.version_intensity),
+        ]:
+            with suppress(ValueError):
+                value[key] = int(var.get())
+        try:
+            save_settings(value, self.state_dir)
+        except (OSError, ValueError) as exc:
+            self._log(f"Préférences non enregistrées : {exc}")
+
+    def _profile_changed(self, _event=None):
+        state = "disabled" if PROFILES[self.profile.get()] == "discovery" else "normal"
+        for check in self.option_checks:
+            check.configure(state=state)
+        self.ports_entry.configure(state=state)
+
+    def preferences(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Réglages et diagnostic")
+        dialog.geometry("780x490")
+        frame = ttk.Frame(dialog, padding=22)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        ttk.Label(frame, text="Moteur et précision de l'analyse", font=("DejaVu Sans", 17, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 18)
+        )
+        ttk.Label(frame, text="Exécutable Nmap (nom ou chemin complet)").grid(row=1, column=0, sticky="w")
+        executable = tk.StringVar(value=self.nmap_path.get())
+        ttk.Entry(frame, textvariable=executable).grid(row=2, column=0, sticky="ew", pady=8)
+
+        def browse():
+            selected = filedialog.askopenfilename(parent=dialog, title="Choisir l'exécutable Nmap")
+            if selected:
+                executable.set(selected)
+
+        ttk.Button(frame, text="Parcourir…", command=browse).grid(row=2, column=1, padx=(10, 0))
+        ttk.Label(frame, text="Intensité de recherche des versions (0 à 9 ; standard : 7)").grid(
+            row=3, column=0, sticky="w", pady=(8, 0)
+        )
+        intensity = tk.StringVar(value=self.version_intensity.get())
+        ttk.Spinbox(frame, from_=0, to=9, textvariable=intensity, width=8).grid(row=3, column=1)
+        ttk.Label(
+            frame, text="Limite par équipement en secondes (0 = seule la limite globale s'applique)", wraplength=540
+        ).grid(row=4, column=0, sticky="w", pady=14)
+        per_host = tk.StringVar(value=self.host_timeout.get())
+        ttk.Entry(frame, textvariable=per_host, width=8).grid(row=4, column=1)
+        ttk.Label(
+            frame,
+            text="Les sondes plus précises prennent davantage de temps. La détection OS, UDP et les sauts "
+            "nécessitent les droits administrateur ; aucune élévation n'est effectuée automatiquement.",
+            wraplength=700,
+            foreground=MUTED,
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=10)
+
+        def apply():
+            try:
+                version = int(intensity.get())
+                host_limit = int(per_host.get())
+                if not 0 <= version <= 9 or not 0 <= host_limit <= 86400:
+                    raise ValueError("Choisissez une intensité de 0 à 9 et une durée de 0 à 86 400 secondes.")
+                if resolve_nmap(executable.get().strip()) is None:
+                    raise ValueError("Exécutable Nmap introuvable. Installez Nmap ou choisissez un chemin valide.")
+            except ValueError as exc:
+                messagebox.showerror("Réglages invalides", str(exc), parent=dialog)
+                return
+            self.nmap_path.set(executable.get().strip())
+            self.host_timeout.set(str(host_limit))
+            self.version_intensity.set(str(version))
+            self._save_preferences()
+            self._load_networks()
+            dialog.destroy()
+
+        ttk.Button(frame, text="Enregistrer", style="Accent.TButton", command=apply).grid(
+            row=6, column=0, sticky="w", pady=15
+        )
+        ttk.Button(frame, text="Actualiser le diagnostic", command=self._load_networks).grid(row=6, column=1)
+        ttk.Button(
+            frame,
+            text="Afficher le dernier diagnostic",
+            command=lambda: self._text_window(
+                "Diagnostic local",
+                json.dumps(self.diagnostic, ensure_ascii=False, indent=2)
+                if self.diagnostic
+                else "Le diagnostic n'est pas encore disponible. Cliquez sur Actualiser.",
+            ),
+        ).grid(row=7, column=0, columnspan=2, sticky="w")
+
+    def open_history(self):
+        if self._busy():
+            return
+        try:
+            scans = list_scans(self.state_dir)
+        except OSError as exc:
+            messagebox.showerror("Historique inaccessible", str(exc), parent=self.root)
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Historique — les 30 dernières analyses")
+        dialog.geometry("900x450")
+        ttk.Label(
+            dialog,
+            text="Les scans réels sont enregistrés automatiquement, y compris les résultats partiels. "
+            "Ouvrir un rapport ne relance aucun scan.",
+            wraplength=850,
+            padding=15,
+        ).pack(anchor="w")
+        tree = self._tree(
+            dialog,
+            [
+                ("date", "Date (UTC)", 220),
+                ("profile", "Profil", 140),
+                ("confirmed", "Confirmés", 110),
+                ("state", "État", 160),
+            ],
+        )
+        for i, record in enumerate(scans):
+            tree.insert(
+                "",
+                "end",
+                iid=str(i),
+                values=(
+                    record["started_at"],
+                    record["profile"],
+                    record["confirmed"],
+                    "Partiel" if record["partial"] else "Terminé",
+                ),
+            )
+
+        def open_selected(_event=None):
+            if self._busy():
+                messagebox.showinfo("Analyse en cours", "Arrêtez l'analyse avant de changer de rapport.", parent=dialog)
+                return
+            if not tree.selection():
+                return
+            try:
+                result = load_scan(scans[int(tree.selection()[0])]["path"])
+                self.query.set("")
+                self.set_result(result)
+                dialog.destroy()
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Rapport illisible", str(exc), parent=dialog)
+
+        tree.bind("<Double-1>", open_selected)
+        ttk.Button(dialog, text="Ouvrir le rapport sélectionné", command=open_selected).pack(pady=12)
+        if not scans:
+            ttk.Label(dialog, text="Aucune analyse enregistrée pour le moment.").pack(pady=8)
+
+    def _sort_hosts(self, column):
+        self.sort_reverse = not self.sort_reverse if self.sort_column == column else False
+        self.sort_column = column
+        self._populate_hosts()
+
+    def copy_selected_ip(self, _event=None):
+        selected = self.hosts_tree.selection()
+        if selected:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.hosts_tree.set(selected[0], "ip"))
+
     def _load_networks(self):
+        if self.network_detection_running:
+            return
+        self.network_detection_running = True
+        requested_nmap = self.nmap_path.get()
+
         def detect():
             try:
-                self.events.put(("networks", detect_networks()))
+                self.events.put(("diagnostic", detect_environment(requested_nmap)))
             except Exception as exc:
                 self.events.put(("log", f"Détection des réseaux indisponible : {exc}"))
+            finally:
+                self.events.put(("diagnostic_done", None))
 
         threading.Thread(target=detect, daemon=True).start()
 
     def choose_network(self):
+        choices = list(self.networks)
         dialog = tk.Toplevel(self.root)
         dialog.title("Réseaux présents dans les interfaces et les routes")
         dialog.geometry("820x400")
@@ -407,38 +645,44 @@ class Application:
                 ("source", "Source", 110),
             ],
         )
-        for idx, n in enumerate(self.networks):
+        for idx, n in enumerate(choices):
             tree.insert("", "end", iid=str(idx), values=(n.cidr, n.interface, n.gateway, n.source))
 
         def add():
             if tree.selection():
-                n = self.networks[int(tree.selection()[0])]
+                n = choices[int(tree.selection()[0])]
                 previous = self.targets.get("1.0", "end").strip()
                 self.targets.delete("1.0", "end")
                 self.targets.insert("1.0", previous + (", " if previous else "") + n.cidr)
                 dialog.destroy()
 
         ttk.Button(dialog, text="Ajouter le réseau sélectionné", command=add).pack(pady=12)
-        if not self.networks:
+        if not choices:
             ttk.Label(dialog, text="Aucun réseau disponible. Vous pouvez saisir un CIDR manuellement.").pack()
 
     def options(self):
         try:
             timeout = int(self.timeout.get())
+            host_timeout = int(self.host_timeout.get())
+            intensity = int(self.version_intensity.get())
         except ValueError as exc:
-            raise ValueError("La durée maximum doit être un nombre de secondes.") from exc
+            raise ValueError("Les durées et l'intensité des sondes doivent être des nombres entiers.") from exc
         if not 10 <= timeout <= 86400:
             raise ValueError("Choisissez une durée entre 10 et 86 400 secondes.")
+        discovery = PROFILES[self.profile.get()] == "discovery"
         return ScanOptions(
             self.targets.get("1.0", "end").strip(),
             profile=PROFILES[self.profile.get()],
-            ports=self.ports.get().strip(),
-            skip_discovery=self.skip.get(),
-            os_detection=self.os_detection.get(),
-            udp=self.udp.get(),
-            traceroute=self.trace.get(),
-            audit=self.audit.get(),
+            ports="" if discovery else self.ports.get().strip(),
+            skip_discovery=False if discovery else self.skip.get(),
+            os_detection=False if discovery else self.os_detection.get(),
+            udp=False if discovery else self.udp.get(),
+            traceroute=False if discovery else self.trace.get(),
+            audit=False if discovery else self.audit.get(),
             timeout=timeout,
+            nmap_path=self.nmap_path.get().strip(),
+            host_timeout=host_timeout,
+            version_intensity=intensity,
         )
 
     def preview(self):
@@ -454,7 +698,7 @@ class Application:
             messagebox.showerror("Paramètres à vérifier", str(exc), parent=self.root)
 
     def _busy(self):
-        return self.worker is not None and self.worker.is_alive()
+        return self.running or (self.worker is not None and self.worker.is_alive())
 
     def start_scan(self):
         if self._busy():
@@ -462,10 +706,26 @@ class Application:
         try:
             options = self.options()
             build_commands(options)
+            if resolve_nmap(options.nmap_path) is None:
+                raise ValueError("Nmap est introuvable. Ouvrez Réglages et diagnostic pour choisir son exécutable.")
         except (ValueError, RuntimeError) as exc:
             messagebox.showerror("Analyse impossible", str(exc), parent=self.root)
             return
         self.cancel.clear()
+        with self.live_lock:
+            self.live_hosts = None
+        self.running = True
+        self.demo_session = False
+        self._save_preferences()
+        self.scan_started = time.monotonic()
+        self.query.set("")
+        self.result = ScanResult(
+            targets=validate_targets(options.targets),
+            networks=list(self.networks),
+            profile=options.profile,
+            partial=True,
+        )
+        self.set_result(self.result, live=True)
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.progress.start(15)
@@ -473,30 +733,22 @@ class Application:
         self._log("\nNouvelle analyse : " + options.targets)
         networks = list(self.networks)
 
+        def on_hosts(hosts):
+            # Only the newest snapshot is retained, preventing an unbounded UI queue.
+            with self.live_lock:
+                self.live_hosts = hosts
+
         def work():
             try:
-                result = run_scan(options, lambda kind, text: self.events.put((kind, text)), self.cancel)
-                result.networks = networks
-                for host in result.hosts:
-                    host.findings = analyze_host(host)
-                # Cached observations are retained separately and never called live hosts.
-                targets = [ipaddress.ip_network(c) for c in result.targets]
-                known = {h.ip: h for h in result.hosts}
-                if not result.cancelled:
-                    for host in read_neighbors():
-                        if not any(ipaddress.ip_address(host.ip) in n for n in targets):
-                            continue
-                        previous = known.get(host.ip)
-                        if previous is None:
-                            result.hosts.append(host)
-                            known[host.ip] = host
-                        elif previous.status != "up":
-                            previous.status = "observed"
-                            previous.mac = previous.mac or host.mac
-                            previous.evidence += host.evidence
-                            previous.evidence.append(
-                                "Cache voisin local : cette observation ne confirme pas une présence actuelle."
-                            )
+                result = run_scan(
+                    options, lambda kind, text: self.events.put((kind, text)), self.cancel, on_hosts=on_hosts
+                )
+                enrich_result(result, networks)
+                try:
+                    saved = save_scan(result, self.state_dir)
+                    self.events.put(("log", f"Analyse enregistrée dans l'historique : {saved.name if saved else ''}"))
+                except (OSError, ValueError) as exc:
+                    result.warnings.append(f"Historique non enregistré : {exc}. L'export manuel reste disponible.")
                 self.events.put(("result", result))
             except Exception as exc:
                 self.events.put(("error", str(exc)))
@@ -512,15 +764,40 @@ class Application:
         self.stop_button.configure(state="disabled")
 
     def _poll(self):
+        with self.live_lock:
+            hosts, self.live_hosts = self.live_hosts, None
+        if hosts is not None and self.running:
+            self.result.hosts = hosts
+            for host in hosts:
+                host.findings = analyze_host(host)
+            self.set_result(self.result, live=True)
         try:
             while True:
                 kind, payload = self.events.get_nowait()
-                if kind == "networks":
-                    self.networks = payload
+                if kind == "diagnostic":
+                    self.diagnostic = payload
+                    self.networks = [Network(**n) for n in payload["networks"]]
+                    label = payload["nmap_version"] or "Nmap indisponible"
+                    label += "\nAdministrateur" if payload["privileged"] else "\nSession standard"
+                    self.environment.configure(text=label)
                     self._log(
-                        f"{len(payload)} réseau(x) proposés depuis les interfaces/routes. Aucun scan automatique."
+                        f"{len(self.networks)} réseau(x) proposés depuis les interfaces/routes. Aucun scan automatique."
                     )
+                    for warning in payload["warnings"]:
+                        self._log(warning)
+                    if not self.targets.get("1.0", "end").strip() and not self.running and not self.demo_session:
+                        connected = [
+                            n
+                            for n in self.networks
+                            if n.source == "interface" and ipaddress.ip_network(n.cidr).num_addresses <= 4096
+                        ]
+                        if len(connected) == 1:
+                            self.targets.insert("1.0", connected[0].cidr)
+                elif kind == "diagnostic_done":
+                    self.network_detection_running = False
                 elif kind == "result":
+                    with self.live_lock:
+                        self.live_hosts = None
                     self.set_result(payload)
                 elif kind == "error":
                     self.state.set("Analyse échouée")
@@ -528,6 +805,9 @@ class Application:
                     if not self.closing:
                         messagebox.showerror("L'analyse n'a pas abouti", payload, parent=self.root)
                 elif kind == "done":
+                    with self.live_lock:
+                        self.live_hosts = None
+                    self.running = False
                     self.progress.stop()
                     self.start_button.configure(state="normal")
                     self.stop_button.configure(state="disabled")
@@ -537,6 +817,11 @@ class Application:
                         self.state.set(str(payload))
         except queue.Empty:
             pass
+        if self.running and not self.cancel.is_set():
+            elapsed = int(time.monotonic() - self.scan_started)
+            self.state.set(
+                f"Analyse en cours · {elapsed // 60:02}:{elapsed % 60:02} · {len(self.result.hosts)} adresse(s)"
+            )
         if self.closing and not self._busy():
             self.root.destroy()
             return
@@ -546,11 +831,10 @@ class Application:
         if self._busy():
             return
         result = demo_result()
-        self.targets.delete("1.0", "end")
-        self.targets.insert("1.0", ", ".join(result.targets))
+        self.query.set("")
         self.set_result(result)
 
-    def set_result(self, result):
+    def set_result(self, result, live=False):
         self.result = result
         confirmed = [h for h in result.hosts if h.status == "up"]
         values = [
@@ -561,7 +845,9 @@ class Application:
         ]
         for metric, value in zip(self.metrics, values, strict=True):
             metric.set(str(value))
-        if result.profile == "demo":
+        if live:
+            self.state.set("Analyse en cours · résultats provisoires")
+        elif result.profile == "demo":
             self.state.set("DÉMONSTRATION · données fictives")
         elif result.cancelled:
             self.state.set("Analyse arrêtée · résultat partiel")
@@ -576,8 +862,9 @@ class Application:
                 self.findings_tree.insert(
                     "", "end", iid=f"{i}:{j}", values=(host.ip, finding.severity, finding.title, finding.confidence)
                 )
-        for warning in result.warnings:
-            self._log("NOTE : " + warning)
+        if not live:
+            for warning in result.warnings:
+                self._log("NOTE : " + warning)
         self._draw_map()
         self.footnote.set(
             " | ".join(result.warnings[:2])
@@ -585,9 +872,21 @@ class Application:
         )
 
     def _populate_hosts(self):
+        selected = self.hosts_tree.selection()
+        selected_ip = self.hosts_tree.set(selected[0], "ip") if selected else None
         self.hosts_tree.delete(*self.hosts_tree.get_children())
         query = self.query.get().casefold()
-        for i, host in enumerate(self.result.hosts):
+
+        def sort_key(pair):
+            host = pair[1]
+            if self.sort_column == "ip":
+                return int(ipaddress.IPv4Address(host.ip))
+            if self.sort_column == "ports":
+                return sum(s.state == "open" for s in host.services)
+            return str(getattr(host, self.sort_column, "")).casefold()
+
+        indexed = sorted(enumerate(self.result.hosts), key=sort_key, reverse=self.sort_reverse)
+        for i, host in indexed:
             if query and query not in host_text(host).casefold():
                 continue
             ports = ", ".join(f"{s.port}/{s.protocol}" for s in host.services if s.state == "open")
@@ -608,6 +907,8 @@ class Application:
                     ports or "—",
                 ),
             )
+            if host.ip == selected_ip:
+                self.hosts_tree.selection_set(str(i))
 
     def _draw_map(self):
         canvas = self.map_canvas
@@ -759,26 +1060,18 @@ class Application:
                 raise ValueError("Le rapport dépasse la limite de 32 Mio.")
             content = Path(path).read_text(encoding="utf-8-sig")
             if Path(path).suffix.lower() == ".xml":
-                result = ScanResult(
-                    hosts=parse_nmap_xml(content),
-                    profile="import",
-                    warnings=[
-                        "XML importé : périmètre et couverture non déterminés. "
-                        "Le résultat dépend des options du scan d'origine."
-                    ],
-                )
+                result = import_nmap_xml(content)
                 for host in result.hosts:
                     host.findings = analyze_host(host)
-                result.partial = any(host.timed_out for host in result.hosts)
-                if result.partial:
-                    result.warnings.append("Délai hôte atteint dans le XML : l'inventaire est partiel.")
             else:
                 result = ScanResult.from_dict(json.loads(content))
+            self.query.set("")
             self.set_result(result)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             messagebox.showerror("Rapport illisible", str(exc), parent=self.root)
 
     def _close(self):
+        self._save_preferences()
         self.closing = True
         if self._busy():
             self.stop_scan()
@@ -786,7 +1079,7 @@ class Application:
             self.root.destroy()
 
 
-def launch(demo=False):
+def launch(demo=False, nmap_path=None):
     root = tk.Tk()
-    Application(root, demo=demo)
+    Application(root, demo=demo, nmap_path=nmap_path)
     root.mainloop()

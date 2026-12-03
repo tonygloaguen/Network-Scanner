@@ -11,7 +11,6 @@ import json
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import asdict
@@ -332,10 +331,12 @@ def _is_privileged() -> bool:
     return bool(hasattr(os, "geteuid") and os.geteuid() == 0)
 
 
-def detect_environment() -> dict:
+def detect_environment(requested_nmap: str = "nmap") -> dict:
     """Local diagnostics; never elevates privileges or sends network traffic."""
     warnings: list[str] = []
-    nmap_path = shutil.which("nmap") or ""
+    from .scanner import resolve_nmap
+
+    nmap_path = resolve_nmap(requested_nmap) or ""
     version = ""
     if nmap_path:
         output = _read_command([nmap_path, "--version"], warnings)

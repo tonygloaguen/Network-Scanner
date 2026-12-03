@@ -1,12 +1,14 @@
-> **Nouveau : HardScanner** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Le CLI historique ci-dessous reste disponible.
+> **HardScanner 0.2.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
 >
-> Démarrer : `./launch-hardscanner.sh` (Linux/macOS) ou `launch-hardscanner.bat` (Windows).
+> Vérifier : `python3 install-hardscanner.py --check`. Préparer l'environnement sans téléchargement ni pip : `python3 install-hardscanner.py` ; utiliser `python` sous Windows. Python ≥ 3.10 avec Tkinter est nécessaire à l'installation graphique ; Nmap est requis pour scanner.
 >
-> Explorer sans scanner : `./launch-hardscanner.sh --demo`.
+> Démarrer : `./launch-hardscanner.sh` (Linux/macOS) ou `launch-hardscanner.bat` (Windows). Sous Linux, l'installateur crée aussi `HardScanner.desktop` dans le projet ; `--desktop` ajoute le raccourci au menu utilisateur.
+>
+> Explorer sans scanner : `./launch-hardscanner.sh --demo`. Produire un aperçu sans interface graphique ni Tkinter : `./launch-hardscanner.sh --demo --export examples/demo.html`. La démonstration ne remplace pas vos cibles et n'entre pas dans l'historique automatique.
 >
 > [Guide HardScanner](docs/hardscanner.md) · [Carte de démonstration](examples/hardscanner-demo.svg) · [Architecture et analyse initiale](docs/hardscanner-review.md)
 >
-> Bibliothèque standard Python uniquement ; Nmap requis pour les scans, Tkinter pour l'interface. Les données de démonstration sont fictives.
+> Bibliothèque standard Python uniquement. IPv4 ; carte logique ; couverture dépendante des réponses et du filtrage. Les données de démonstration sont fictives.
 
 # Network Mapper
 

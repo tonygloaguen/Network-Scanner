@@ -8,38 +8,12 @@ import threading
 from pathlib import Path
 
 from . import __version__
-from .audit import analyze_host
 from .demo import demo_result
-from .discovery import detect_environment, detect_networks, read_neighbors
+from .discovery import detect_environment, detect_networks
 from .models import ScanOptions, ScanResult
 from .reporting import export_csv, export_html, export_json, export_svg
 from .scanner import run_scan
-
-
-def enrich_result(result, networks):
-    """Attach local context, keeping cached observations distinct from replies."""
-    import ipaddress
-
-    result.networks = networks
-    for host in result.hosts:
-        host.findings = analyze_host(host)
-    if result.cancelled:
-        return result
-    targets = [ipaddress.ip_network(c) for c in result.targets]
-    known = {h.ip: h for h in result.hosts}
-    for neighbor in read_neighbors():
-        if not any(ipaddress.ip_address(neighbor.ip) in n for n in targets):
-            continue
-        previous = known.get(neighbor.ip)
-        if previous is None:
-            result.hosts.append(neighbor)
-            known[neighbor.ip] = neighbor
-        elif previous.status != "up":
-            previous.status = "observed"
-            previous.mac = previous.mac or neighbor.mac
-            previous.evidence += neighbor.evidence
-            previous.evidence.append("Cache voisin local : cette observation ne confirme pas une présence actuelle.")
-    return result
+from .workflow import enrich_result
 
 
 def write_export(result, filename):
@@ -68,6 +42,8 @@ def main(argv=None):
     parser.add_argument("--traceroute", action="store_true", help="Sauts réseau (administrateur)")
     parser.add_argument("--audit", action="store_true", help="Contrôles NSE de configuration sélectionnés")
     parser.add_argument("--timeout", type=int, default=900, help="Durée maximale totale en secondes")
+    parser.add_argument("--host-timeout", type=int, default=0, help="Limite par équipement en secondes (0 = aucune)")
+    parser.add_argument("--version-intensity", type=int, default=7, help="Précision des sondes de versions, de 0 à 9")
     parser.add_argument("--nmap-path", default="nmap", help="Chemin de l'exécutable Nmap")
     parser.add_argument("--export", metavar="PATH", help="Rapport HTML, SVG, JSON ou CSV")
     args = parser.parse_args(argv)
@@ -77,7 +53,7 @@ def main(argv=None):
         parser.error("--targets nécessite --scan.")
     try:
         if args.diagnose:
-            print(json.dumps(detect_environment(), ensure_ascii=False, indent=2))
+            print(json.dumps(detect_environment(args.nmap_path), ensure_ascii=False, indent=2))
             return 0
         if args.list_networks:
             from dataclasses import asdict
@@ -107,6 +83,8 @@ def main(argv=None):
                 audit=args.audit,
                 timeout=args.timeout,
                 nmap_path=args.nmap_path,
+                host_timeout=args.host_timeout,
+                version_intensity=args.version_intensity,
             )
             cancel = threading.Event()
             previous_handler = signal.signal(signal.SIGINT, lambda *_: cancel.set())
@@ -123,7 +101,7 @@ def main(argv=None):
                     "Tkinter est indisponible pour ce Python. Essayez ./launch-hardscanner.sh ou installez python3-tk."
                 ) from exc
             try:
-                launch(demo=args.demo)
+                launch(demo=args.demo, nmap_path=args.nmap_path if args.nmap_path != "nmap" else None)
             except Exception as exc:
                 import tkinter
 

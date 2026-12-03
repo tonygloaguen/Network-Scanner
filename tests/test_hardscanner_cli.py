@@ -33,7 +33,7 @@ class CliTests(unittest.TestCase):
             Host("192.0.2.4", status="observed", mac="02:00:00:00:00:04"),
             Host("198.51.100.1", status="observed"),
         ]
-        with patch("hardscanner.__main__.read_neighbors", return_value=neighbors):
+        with patch("hardscanner.workflow.read_neighbors", return_value=neighbors):
             enrich_result(report, [])
         self.assertEqual(len(report.hosts), 1)
         self.assertEqual(report.hosts[0].status, "observed")

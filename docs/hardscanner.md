@@ -1,4 +1,4 @@
-# HardScanner — guide pratique
+# HardScanner 0.2.0 — guide pratique
 
 HardScanner est une application Python avec interface graphique pour explorer les réseaux IPv4 depuis votre poste. Nmap réalise les sondes ; HardScanner présente les équipements, les services et leurs versions, les systèmes estimés, les contrôles de configuration et une carte logique exportable.
 
@@ -6,32 +6,39 @@ Le lancement de l'application ne déclenche aucun scan. Les interfaces et les ro
 
 ## Installation et premier lancement
 
-Prérequis : Python **3.10 ou plus récent**, **Nmap** dans le `PATH` et **Tkinter** pour l'interface graphique. Le nouveau paquet HardScanner ne demande pas de dépendance Python externe. Le mode CLI et les exports fonctionnent sans Tkinter. La démonstration utilise uniquement des données fictives et ne nécessite pas Nmap.
+Prérequis : Python **3.10 ou plus récent**, **Nmap** pour les scans et **Tkinter** pour l'interface graphique. Le paquet HardScanner ne demande pas de dépendance Python externe. Le mode CLI et les exports fonctionnent sans Tkinter. La démonstration utilise uniquement des données fictives et ne nécessite pas Nmap.
 
 Sous Debian/Ubuntu :
 
 ```bash
 sudo apt update
 sudo apt install python3 python3-venv python3-tk nmap
+python3 install-hardscanner.py --check
+python3 install-hardscanner.py
 ./launch-hardscanner.sh
 ```
 
-Le lanceur cherche un Python avec Tkinter : `.venv/bin/python`, puis `/usr/bin/python3`, puis `python3`. Cela évite d'utiliser par erreur un Python personnalisé qui n'a pas été compilé avec Tk. L'application doit être lancée dans une session graphique.
+`--check` vérifie les prérequis sans écrire de fichier. L'installation crée `.venv` **sans pip ni téléchargement**, à partir d'un Python compatible avec Tkinter. Elle conserve un environnement déjà utilisable ; si `.venv` existe mais est incompatible, elle s'arrête avec une explication sans le remplacer. L'installation des prérequis système avec `apt` est une étape distincte.
 
-Un environnement virtuel est facultatif pour HardScanner. Pour en créer un avec le Python système :
+Sous Linux, l'installateur crée `HardScanner.desktop` dans le projet. Pour ajouter également l'application au menu de votre session :
 
 ```bash
-/usr/bin/python3 -m venv .venv
-.venv/bin/python -m hardscanner
+python3 install-hardscanner.py --desktop
 ```
 
-Sous Windows, installer [Python](https://www.python.org/downloads/windows/) avec Tcl/Tk, puis [Nmap et Npcap](https://nmap.org/download.html). Npcap fournit les fonctions de capture utilisées par Nmap. Ouvrir un nouveau terminal après l'installation pour actualiser le `PATH`, puis lancer `launch-hardscanner.bat`, ou :
+Le raccourci pointe vers le dossier du projet ; relancer l'installateur si vous déplacez ce dossier. Le lanceur `.sh` essaie `.venv/bin/python`, `/usr/bin/python3`, puis `python3`. Il exige Tkinter uniquement pour la GUI. Les diagnostics, scans CLI et exports fonctionnent aussi avec un Python sans Tkinter. L'interface elle-même demande une session graphique.
+
+Sous Windows, installer [Python](https://www.python.org/downloads/windows/) avec Tcl/Tk, puis [Nmap et Npcap](https://nmap.org/download.html). Npcap fournit les fonctions de capture utilisées par Nmap. Ouvrir un nouveau terminal après l'installation, puis :
 
 ```powershell
-python -m hardscanner
+python install-hardscanner.py --check
+python install-hardscanner.py
+.\launch-hardscanner.bat
 ```
 
-Sous macOS, utiliser une distribution Python disposant de Tcl/Tk et installer Nmap. La détection des réseaux s'appuie sur les sorties locales de `ifconfig` et `netstat` ; les cibles restent saisissables manuellement si ces informations sont incomplètes.
+Sous macOS, utiliser une distribution Python disposant de Tcl/Tk et installer Nmap, puis exécuter `python3 install-hardscanner.py` et `./launch-hardscanner.sh`. La détection des réseaux s'appuie sur les sorties locales de `ifconfig` et `netstat`, y compris les interfaces point-à-point ; les cibles restent saisissables manuellement si ces informations sont incomplètes.
+
+Vous pouvez aussi lancer directement `python -m hardscanner` depuis la racine du projet. Si Nmap n'est pas dans le `PATH`, son chemin peut être indiqué dans **Réglages et diagnostic**, ou via `--nmap-path` en CLI.
 
 ## Essayer sans analyser le réseau
 
@@ -42,6 +49,8 @@ python -m hardscanner --demo --export examples/demo.html
 
 La première commande ouvre l'interface avec un jeu de données fictif. La seconde produit un rapport HTML autonome contenant l'inventaire, les détails et la carte. La mention de démonstration distingue ces données d'un scan réel.
 
+Charger la démonstration ne remplace jamais les cibles déjà saisies. Une session démarrée avec `--demo` ne remplace pas non plus vos préférences enregistrées. Les résultats fictifs ne sont pas ajoutés à l'historique automatique ; un export manuel reste possible.
+
 ## Faire une première analyse
 
 1. Cliquer sur **Ajouter un réseau détecté…**, ou saisir une cible comme `192.168.1.0/24`.
@@ -50,6 +59,8 @@ La première commande ouvre l'interface avec un jeu de données fictif. La secon
 4. Explorer les onglets **Équipements**, **Carte des réseaux**, **Contrôles** et **Journal & limites**.
 5. Double-cliquer sur un équipement pour lire ses ports, versions, CPE, résultats NSE et preuves de présence.
 6. Exporter le rapport HTML, la carte SVG ou les données JSON/CSV depuis la barre latérale.
+
+Les équipements apparaissent au fur et à mesure que Nmap produit leurs fiches XML complètes. Ce n'est pas un affichage de chaque port en temps réel : un appareil encore en cours d'identification peut apparaître plus tard. Cliquer sur un en-tête du tableau pour trier les lignes ; sélectionner une ligne puis appuyer sur **Ctrl+C** pour copier son adresse IP. La recherche filtre les équipements affichés.
 
 Utiliser des réseaux que vous possédez ou administrez, ou un périmètre explicitement autorisé. Un scan interroge réellement les équipements. Sur un réseau industriel, une imprimante ancienne ou un autre matériel sensible, commencer par un petit périmètre et des ports ciblés.
 
@@ -66,7 +77,7 @@ Cette version accepte les **adresses IPv4 et préfixes CIDR**, pas les noms DNS,
 | Profil | Travail effectué | Usage |
 |---|---|---|
 | **Découverte** (`discovery`) | Recherche de réponses réseau sans inventaire des ports | Premier aperçu rapide des équipements qui répondent aux sondes de découverte |
-| **Inventaire** (`inventory`) | Découverte puis scan des 1 000 ports TCP les plus courants, avec identification légère des services et versions | Analyse courante |
+| **Inventaire** (`inventory`) | Découverte puis scan des 1 000 ports TCP les plus courants, avec identification des services et versions à l'intensité standard 7 | Analyse courante |
 | **Approfondi** (`thorough`) | Scan des ports sans exiger une réponse à la découverte préalable, avec `-Pn` | Rechercher des appareils ignorés par le ping ; plus lent sur les adresses silencieuses |
 
 Le profil Approfondi conserve les mêmes ports que l'Inventaire. Pour tester tous les ports TCP, saisir `1-65535` dans **Ports TCP**. C'est une analyse beaucoup plus longue, particulièrement sur un sous-réseau entier.
@@ -82,14 +93,19 @@ En mode privilégié, Nmap peut utiliser ARP sur le segment local et des sondes 
 | OS / `--os` | Tente l'identification du système avec `-O --osscan-limit` | Oui |
 | UDP / `--udp` | Ajoute une étape sur une sélection fixe de ports UDP courants | Oui |
 | Sauts / `--traceroute` | Collecte des sauts de routage visibles ; utilise un scan TCP SYN compatible | Oui |
-| Contrôles NSE / `--audit` | Lance les cinq scripts de configuration décrits ci-dessous | Non dans HardScanner ; visibilité selon les accès permis par la cible |
-| Durée maximale / `--timeout 900` | Limite globale en secondes pour l'ensemble du scan, étapes TCP et UDP comprises | Non |
+| Contrôles NSE / `--audit` | Lance les six scripts ciblés décrits ci-dessous | Non dans HardScanner ; visibilité selon les accès permis par la cible |
+| Durée maximale / `--timeout 900` | Limite globale en secondes pour l'ensemble du scan, étapes TCP et UDP comprises ; 900 s par défaut | Non |
+| Limite par équipement / `--host-timeout 0` | Limite propre à un appareil ; 0 par défaut signifie aucune limite par hôte, la limite globale reste active | Non |
+| Intensité des versions / `--version-intensity 7` | Intensité des sondes Nmap de 0 à 9 ; 7 par défaut | Non |
+| Exécutable Nmap / `--nmap-path CHEMIN` | Choisit le moteur installé, notamment s'il est hors du `PATH` | Non |
 
 Les options privilégiées sont refusées avec un message explicite si les droits nécessaires ne sont pas présents. L'application n'élève jamais ses privilèges automatiquement.
 
 Le scan UDP porte sur : `53,67,68,69,123,137,138,161,162,500,514,520,631,1434,1900,4500,5353,5355,5683,11211`. **Ports TCP** ne modifie pas cette liste. UDP peut être lent ; un résultat `open|filtered` reste ambigu et n'est pas compté comme port ouvert.
 
-Le moteur limite également le temps Nmap par hôte à 180 secondes et celui d'un script NSE à 30 secondes. Ces limites peuvent réduire la couverture. Le journal et les avertissements sont à lire avec les résultats.
+Ouvrir **Réglages et diagnostic** pour choisir Nmap, régler l'intensité de recherche des versions et la limite par équipement. L'intensité 7 est celle utilisée par défaut ; une valeur plus basse réduit le nombre de sondes et peut manquer des identifications. Une valeur élevée peut allonger l'analyse. Le délai par équipement est désactivé par défaut (`0`), pour ne pas abandonner arbitrairement un appareil lent. Vous pouvez imposer, par exemple, `--host-timeout 180`, mais les hôtes concernés seront alors signalés comme partiellement inventoriés.
+
+Le diagnostic affiche le chemin et la version de Nmap, les privilèges et les réseaux locaux. **Actualiser le diagnostic** ne lance aucun scan. Le moteur conserve une limite de 30 secondes par script NSE. Les limites de temps peuvent réduire la couverture : lire le journal et les avertissements avec les résultats.
 
 Sous Linux, préférer une analyse privilégiée en CLI puis ouvrir le JSON dans l'interface normale, plutôt que lancer toute l'interface avec `sudo` :
 
@@ -154,7 +170,21 @@ L'absence de point signalé signifie uniquement qu'aucune règle disponible n'a 
 
 La carte regroupe les équipements par préfixe connu. Elle représente une **appartenance logique**, pas les câbles, les ports de switch ou l'association à une borne Wi-Fi. Les sauts traceroute restent des observations de routage et ne prouvent pas ces liens physiques. Sans masque connu, un équipement est regroupé sous « Réseau indéterminé ».
 
-L'arrêt d'une analyse termine Nmap et conserve seulement les étapes déjà terminées ; il ne récupère pas nécessairement les résultats de l'étape interrompue. Un délai dépassé est indiqué dans les avertissements. Les dates des rapports sont en UTC. Les exports contiennent des informations sur votre réseau : conserver et partager ces fichiers en conséquence.
+L'arrêt d'une analyse termine Nmap et **conserve les équipements dont la fiche XML a été entièrement reçue**, y compris pendant une étape interrompue. Une fiche tronquée n'est pas transformée en résultat. Les délais dépassés et analyses interrompues sont marqués comme partiels. Les dates des rapports sont en UTC. Les exports contiennent des informations sur votre réseau : conserver et partager ces fichiers en conséquence.
+
+## Réglages mémorisés et historique
+
+La GUI mémorise vos cibles, le profil, les ports, les options et les réglages du moteur. Les scans réels lancés dans l'interface sont enregistrés automatiquement, y compris les résultats partiels conservés après un arrêt. **Historique des analyses** permet de rouvrir l'une des **30 dernières analyses** sans envoyer de sonde. Les scans CLI restent exportés à l'emplacement demandé avec `--export` ; ils n'alimentent pas automatiquement cet historique GUI.
+
+Les données sont enregistrées localement en JSON :
+
+| Système | Emplacement par défaut |
+|---|---|
+| Linux/macOS | `$XDG_STATE_HOME/hardscanner`, ou `~/.local/state/hardscanner` |
+| Windows | `%LOCALAPPDATA%\HardScanner` |
+| Tous | La variable `HARDSCANNER_STATE_DIR` permet de choisir un autre dossier |
+
+`settings.json` contient les préférences et `scans/` les rapports. Les écritures sont atomiques. Sur POSIX, les nouveaux fichiers sont créés en `0600` et les dossiers d'état en `0700`. Les JSON ne sont pas chiffrés. L'historique ignore les fichiers corrompus et les démonstrations ; sa rétention ne supprime que les fichiers portant le nom automatique de l'application. Un problème d'enregistrement est indiqué dans le journal et n'empêche pas l'export manuel.
 
 ## Utilisation en ligne de commande
 
@@ -183,6 +213,9 @@ python -m hardscanner --scan --targets 192.168.1.0/24 --profile discovery --expo
 # Analyse TCP complète d'une seule machine
 python -m hardscanner --scan --targets 192.168.1.10 --ports 1-65535 --no-ping --timeout 1800 --export serveur.html
 
+# Ajuster l'effort d'identification et les limites de temps
+python -m hardscanner --scan --targets 192.168.1.10 --version-intensity 9 --host-timeout 300 --timeout 1200 --export detail.html
+
 # Transformer un JSON existant en HTML, sans nouveau scan
 python -m hardscanner --import-json rapport.json --export rapport.html
 
@@ -196,9 +229,11 @@ En CLI, `--nmap-path` permet de préciser un exécutable Nmap hors du `PATH`. Sa
 
 ## Dépannage
 
-**Nmap introuvable.** Vérifier `nmap --version` dans le même terminal. Sous Windows, rouvrir le terminal après l'installation. La démonstration reste accessible sans Nmap.
+**Nmap introuvable.** Vérifier `nmap --version` dans le même terminal ou choisir l'exécutable dans **Réglages et diagnostic**. Sous Windows, rouvrir le terminal après l'installation. La démonstration reste accessible sans Nmap.
 
 **Erreur `_tkinter` ou `tkinter`.** Vérifier `/usr/bin/python3 -c "import tkinter"` sous Linux. `python3-tk` concerne le Python fourni par la distribution ; il ne répare pas forcément une installation Python personnalisée dans `/usr/local`. Utiliser le lanceur ou le Python système.
+
+**Environnement existant incompatible.** `python3 install-hardscanner.py --check` indique si `.venv` est utilisable. L'installateur ne le remplace pas. Après vérification de son contenu, le renommer pour le conserver, puis relancer l'installation ; un nouveau `.venv` sera créé sans pip.
 
 **Erreur d'affichage / aucune fenêtre.** L'interface a besoin d'une session graphique. Sur un serveur sans écran ou en SSH sans affichage, utiliser `--scan` avec `--export`, puis ouvrir le rapport sur le poste de travail.
 
@@ -208,16 +243,24 @@ En CLI, `--nmap-path` permet de préciser un exécutable Nmap hors du `PATH`. Sa
 
 **OS inconnu.** Vérifier les droits pour `--os`. L'empreinte peut rester insuffisante même avec ces droits. Une identité fiable nécessite parfois un inventaire authentifié sur les systèmes eux-mêmes.
 
-**Analyse trop longue.** Réduire les adresses et ports, désactiver UDP et les contrôles dont vous n'avez pas besoin, ou augmenter `--timeout` pour un périmètre précis. L'option sans ping doit réellement tester les IP silencieuses ; elle est donc coûteuse sur les grands réseaux.
+**Analyse trop longue.** Réduire les adresses et ports, désactiver UDP et les contrôles dont vous n'avez pas besoin, ou augmenter `--timeout` pour un périmètre précis. Une intensité réduite peut accélérer la recherche des versions au prix d'une identification moins complète. Une limite par équipement évite qu'un hôte monopolise trop longtemps l'analyse, mais peut tronquer son inventaire. L'option sans ping doit réellement tester les IP silencieuses ; elle est donc coûteuse sur les grands réseaux.
 
 ## Développement et historique
 
-Les tests de la nouvelle application s'exécutent sans scan réseau :
+Les tests unitaires de la nouvelle application utilisent des données contrôlées ; le test d'intégration Nmap est désactivé par défaut :
 
 ```bash
 python -m unittest discover -s tests -p 'test_hardscanner*.py' -v
 python -m compileall hardscanner
 ```
+
+La CI définit aussi des contrôles GUI sous Linux/Windows et un test avec le **vrai Nmap limité à `127.0.0.1`**, sur un serveur HTTP temporaire et un port fermé. Pour exécuter volontairement ce test local avec Nmap installé :
+
+```bash
+HARDSCANNER_RUN_INTEGRATION=1 python -m unittest discover -s tests -p test_hardscanner_integration.py -v
+```
+
+Ces contrôles vérifient le fonctionnement logiciel et la lecture progressive du XML ; ils ne constituent pas une validation complète sur un LAN réel, des VLAN ou des équipements industriels. Une recette sur vos équipements représentatifs reste nécessaire.
 
 `network_mapper.py` reste le CLI historique, avec ses propres options et comportements. Les améliorations documentées ici concernent le paquet `hardscanner` ; elles ne signifient pas que tous les problèmes de l'ancien script ont été corrigés. Voir [la revue technique](hardscanner-review.md) pour les différences d'architecture et les défauts constatés dans le code d'origine.
 

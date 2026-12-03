@@ -11,6 +11,7 @@ jobs:
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -47,9 +48,104 @@ jobs:
       - name: Pytest with coverage
         run: python -m pytest --cov=network_mapper --cov=hardscanner --cov-report=term-missing
 
-      - name: Install virtual display for GUI smoke tests
-        run: sudo apt-get update && sudo apt-get install -y xvfb python3-tk
+  linux-desktop:
+    name: Linux desktop and loopback integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
 
-      - name: Tkinter GUI smoke tests (no network scan)
-        run: xvfb-run -a python -m pytest tests/test_hardscanner_gui.py -v
+      - name: Install system Python desktop and scanner dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nmap xvfb xauth python3-tk python3-pil
+
+      # python3-tk belongs to Ubuntu's interpreter, not setup-python's builds.
+      # The explicit executable also avoids silently skipping GUI tests when
+      # the hosted Python was built without its matching _tkinter extension.
+      - name: Verify Tk and Nmap are available
+        run: |
+          nmap --version
+          xvfb-run -a /usr/bin/python3 -c 'import tkinter; root = tkinter.Tk(); root.update(); root.destroy()'
+
+      - name: HardScanner unit and GUI tests
+        run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p 'test_hardscanner_*.py' -v
+
+      - name: Real Nmap integration against loopback fixtures only
+        env:
+          HARDSCANNER_RUN_INTEGRATION: "1"
+        run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p 'test_hardscanner_integration.py' -v
+
+      - name: Capture the demonstration GUI
+        run: |
+          mkdir -p artifacts
+          xvfb-run -a --server-args="-screen 0 1440x1100x24" /usr/bin/python3 - <<'PY'
+          import os
+          import tkinter as tk
+          from PIL import ImageGrab
+          from hardscanner.gui import Application
+
+          root = tk.Tk()
+          try:
+              app = Application(root, demo=True)
+              root.geometry("1280x900")
+              root.update_idletasks()
+              root.update()
+              left, top = root.winfo_rootx(), root.winfo_rooty()
+              bounds = (left, top, left + root.winfo_width(), top + root.winfo_height())
+              ImageGrab.grab(bbox=bounds, xdisplay=os.environ["DISPLAY"]).save("artifacts/hardscanner-demo.png")
+          finally:
+              root.destroy()
+          PY
+
+      - name: Upload the demonstration screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardscanner-linux-demo-gui
+          path: artifacts/hardscanner-demo.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows-desktop:
+    name: Windows desktop smoke (Python 3.12)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python with Tk
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test runner
+        run: python -m pip install pytest
+
+      - name: Verify Tk can create a window
+        run: python -c "import tkinter; root = tkinter.Tk(); root.update(); root.destroy()"
+
+      # Keep POSIX executable fixtures and real Nmap integration in Linux.
+      # These tests use demonstration data and mocks; no scanner is installed.
+      - name: Offline GUI, model, report and CLI smoke tests
+        run: >-
+          python -m pytest -v
+          tests/test_hardscanner_gui.py
+          tests/test_hardscanner_models.py
+          tests/test_hardscanner_reporting.py
+          tests/test_hardscanner_cli.py
+          tests/test_hardscanner_audit.py
+          tests/test_hardscanner_discovery.py
+          tests/test_hardscanner_install.py
+
+      - name: Check installer prerequisites without changes
+        run: python install-hardscanner.py --check
+
+      - name: Windows launcher demonstration export
+        shell: cmd
+        run: call .\launch-hardscanner.bat --demo --export=examples\ci-demo.html
 

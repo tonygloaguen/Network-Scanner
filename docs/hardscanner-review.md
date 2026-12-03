@@ -1,4 +1,4 @@
-# Revue technique — Network Mapper vers HardScanner
+# Revue technique — Network Mapper vers HardScanner 0.2.0
 
 Cette note distingue le code historique `network_mapper.py` du nouveau paquet `hardscanner`. L'ancien CLI est conservé. Les constats ci-dessous décrivent sa version examinée, pas des corrections appliquées rétroactivement à toutes ses fonctions.
 
@@ -25,21 +25,37 @@ Le projet historique apporte néanmoins des éléments utiles : normalisation MA
 |---|---|
 | `models.py` | Objets structurés `Network`, `Host`, `Service`, `Finding`, `ScanOptions`, `ScanResult` et sérialisation |
 | `discovery.py` | Lecture locale des interfaces, routes et voisins ; aucun scan implicite ; préfixes conservés |
-| `scanner.py` | Validation des cibles et ports, commandes Nmap explicites, processus annulable, décodage XML et preuves de présence |
+| `scanner.py` | Validation des cibles et ports, commandes Nmap explicites, processus annulable, lecture progressive du XML et preuves de présence |
 | `audit.py` | Interprétation prudente des services et scripts ; distinction des états NSE positifs et négatifs |
 | `reporting.py` | Rapports HTML autonomes, carte SVG, exports JSON et CSV ; échappement des données reçues |
-| `gui.py` | Interface Tk/ttk ; tâches longues dans un thread, événements relayés au thread Tk |
+| `gui.py` | Interface Tk/ttk, réglages/diagnostic, résultats progressifs, historique, tri et copie d'IP ; tâches longues dans un thread |
+| `storage.py` | Préférences filtrées, JSON atomiques privés, historique limité à 30 scans et validation à la relecture |
+| `workflow.py` | Enrichissement partagé GUI/CLI : contrôles et cache voisin conservé comme observation |
 | `demo.py` | Jeu de données fictif pour découvrir et vérifier la présentation sans analyser un réseau |
 | `__main__.py` | Point d'entrée GUI/CLI, diagnostic et exports |
+| `install-hardscanner.py` | Vérification locale, création de `.venv` sans pip ni réseau, raccourcis Linux |
+| `launch-hardscanner.sh` / `.bat` | Choix d'un interpréteur compatible ; Tkinter exigé uniquement pour la GUI |
 
 Les processus Nmap reçoivent une liste d'arguments, sans shell. Les cibles sont limitées à des IPv4/CIDR et à 4 096 adresses uniques. Les scripts d'audit viennent d'une liste explicite, pas de l'ensemble de la catégorie `vuln`. Les privilèges supplémentaires restent une décision de lancement, sans élévation automatique.
 
 Les statuts séparent la réponse observée (`up`), l'adresse sans preuve (`unconfirmed`) et le cache voisin (`observed`). Cette séparation évite de compter toutes les cibles `-Pn` comme actives. Les cartes utilisent les préfixes connus, sans fabriquer de masque `/24` à partir d'une adresse isolée.
 
+## Changements d'utilisation de la version 0.2.0
+
+Le moteur lit le XML Nmap pendant son écriture avec un parseur incrémental. Seuls les éléments `<host>` entièrement reçus deviennent des observations. Des instantanés indépendants alimentent la GUI ; le thread graphique ne manipule pas directement le processus Nmap. Un arrêt ou une erreur après réception d'équipements conserve ces observations et marque le rapport comme partiel, même pendant la première étape.
+
+L'intensité de recherche des versions est configurable de 0 à 9, avec **7 par défaut**. La limite par hôte est configurable et désactivée par défaut (**0**). La limite globale reste de **900 secondes** par défaut. Les paramètres sont validés avant lancement et exposés dans la GUI comme dans la CLI. Le choix du chemin Nmap et le diagnostic local facilitent les installations où l'exécutable n'est pas dans le `PATH`.
+
+Les préférences et l'historique GUI sont distincts des exports demandés par l'utilisateur. Les rapports automatiques utilisent des noms générés en interne, passent la validation du modèle et sont écrits par remplacement atomique. La rétention vise uniquement ces noms et conserve 30 analyses. Les démonstrations ne sont pas archivées automatiquement et ne remplacent pas les cibles de travail. Sous POSIX, les nouveaux fichiers sont privés (`0600`) ; il ne s'agit pas d'un stockage chiffré.
+
+L'installateur vérifie Python/Tk sans ouvrir de fenêtre. Il prépare un environnement avec `venv --without-pip`, sans téléchargement. Un `.venv` existant incompatible n'est jamais écrasé implicitement. Sous Linux, il génère un fichier `.desktop` dans le projet ; l'option `--desktop` installe également ce raccourci dans le menu utilisateur. Le lanceur permet les commandes CLI et les exports même si Tkinter est absent.
+
 ## Portée et suites possibles
 
-La première version est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
+La version 0.2.0 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
 
 Les extensions utiles seraient l'import de baux DHCP et de tables ARP des routeurs, puis SNMP/LLDP pour les liens physiques, l'historique comparatif des scans, IPv6 et une corrélation CVE fondée sur des identifiants fiables et des avis éditeur. Chacune doit conserver la provenance et le niveau de confiance des informations.
 
-Les tests du paquet sont dans `tests/test_hardscanner*.py`. Ils couvrent les erreurs de saisie, les profils Nmap, les réponses supposées par `-Pn`, les préfixes réseau, les caches ARP, l'interprétation NSE et les exports. Les validations réalisées sur des fixtures ne remplacent pas une recette sur les réseaux et équipements réels à administrer.
+Les tests du paquet sont dans `tests/test_hardscanner*.py`. Ils couvrent les erreurs de saisie, les profils Nmap, les réponses supposées par `-Pn`, les préfixes réseau, les caches ARP, l'interprétation NSE, les exports, les écritures atomiques, la rétention et l'installation. La lecture XML progressive est exercée avec des flux contrôlés. Un test d'intégration activé explicitement lance le vrai Nmap contre un serveur HTTP temporaire et un port fermé sur `127.0.0.1`, avec DNS désactivé ; il vérifie notamment l'identification du service et la publication d'un instantané. La CI définit ce scénario Linux ainsi que des vérifications GUI Linux/Windows. Leur existence ne constitue pas un compte rendu de réussite d'une exécution particulière.
+
+Aucune validation générale sur un LAN réel, des VLAN ou des appareils fragiles n'est revendiquée par cette documentation. Les fixtures et le test loopback ne remplacent pas une recette sur les réseaux et équipements réellement administrés.

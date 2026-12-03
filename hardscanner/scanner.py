@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import codecs
+import copy
 import ipaddress
 import os
 import re
@@ -13,13 +15,16 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 from .models import Host, ScanOptions, ScanResult, Service
 
 MAX_ADDRESSES = 4096
+MAX_XML_BYTES = 64 * 1024 * 1024
+XML_CHUNK_BYTES = 64 * 1024
 AUDIT_SCRIPTS = (
     "smb-protocols",
     "smb2-security-mode",
@@ -104,18 +109,59 @@ def is_privileged() -> bool:
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+def resolve_nmap(path: str = "nmap") -> str | None:
+    """Find Nmap without replacing a misspelled explicit path with another binary."""
+    if not isinstance(path, str) or not path.strip() or "\0" in path:
+        return None
+    located = shutil.which(path)
+    if located:
+        return located
+    if path.lower() not in {"nmap", "nmap.exe"}:
+        return None
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        roots = [
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            os.environ.get("PROGRAMW6432", ""),
+        ]
+        candidates = [Path(root) / "Nmap" / "nmap.exe" for root in dict.fromkeys(roots) if root]
+    elif sys.platform == "darwin":
+        candidates = [Path("/opt/homebrew/bin/nmap"), Path("/usr/local/bin/nmap")]
+    for candidate in candidates:
+        if candidate.is_file() and (sys.platform == "win32" or os.access(candidate, os.X_OK)):
+            return str(candidate)
+    return None
+
+
 def build_commands(options: ScanOptions, privileged: bool | None = None) -> list[list[str]]:
     """Return reviewable argv arrays. XML/log destinations are added at execution."""
+    if not isinstance(options, ScanOptions):
+        raise ValueError("Les paramètres du scan sont invalides.")
     targets = validate_targets(options.targets)
     ports = validate_ports(options.ports)
-    if options.profile not in {"discovery", "inventory", "thorough"}:
+    if not isinstance(options.profile, str) or options.profile not in {"discovery", "inventory", "thorough"}:
         raise ValueError("Profil inconnu : discovery, inventory ou thorough attendu.")
-    if not isinstance(options.timeout, int) or not 1 <= options.timeout <= 86400:
+    if type(options.timeout) is not int or not 1 <= options.timeout <= 86400:
         raise ValueError("Le délai maximum doit être compris entre 1 et 86 400 secondes.")
-    if not isinstance(options.nmap_path, str) or not options.nmap_path.strip():
-        raise ValueError("Le chemin de Nmap est vide.")
+    if type(options.host_timeout) is not int or not 0 <= options.host_timeout <= 86400:
+        raise ValueError("Le délai par équipement doit être compris entre 0 et 86 400 secondes (0 = sans limite).")
+    if type(options.version_intensity) is not int or not 0 <= options.version_intensity <= 9:
+        raise ValueError("L'intensité de détection des versions doit être un entier entre 0 et 9.")
+    if (
+        not isinstance(options.nmap_path, str)
+        or not options.nmap_path.strip()
+        or "\0" in options.nmap_path
+        or len(options.nmap_path) > 32767
+    ):
+        raise ValueError("Le chemin de Nmap est vide ou invalide.")
+    for name in ("skip_discovery", "os_detection", "udp", "traceroute", "audit"):
+        if type(getattr(options, name)) is not bool:
+            raise ValueError(f"L'option {name} doit être un booléen true/false.")
     if privileged is None:
         privileged = is_privileged()
+    elif type(privileged) is not bool:
+        raise ValueError("L'état des privilèges doit être un booléen.")
     required = []
     for enabled, label in (
         (options.os_detection, "détection du système"),
@@ -131,11 +177,13 @@ def build_commands(options: ScanOptions, privileged: bool | None = None) -> list
             "Le profil Découverte accepte uniquement les cibles ; utilisez Inventaire pour les options avancées."
         )
     base = [options.nmap_path, "--reason", "-T3", "--stats-every", "2s", "--max-retries", "2"]
+    if options.host_timeout:
+        base += ["--host-timeout", f"{options.host_timeout}s"]
     discovery = ["-PE", "-PS22,80,443,445,3389", "-PA80,443"] if privileged else ["-PS22,80,443,445,3389"]
     if options.profile == "discovery":
         return [base + ["-sn"] + discovery + targets]
     skip = options.skip_discovery or options.profile == "thorough"
-    cmd = base + ["-sT", "-sV", "--version-light", "--host-timeout", "180s"]
+    cmd = base + ["-sT", "-sV", "--version-intensity", str(options.version_intensity)]
     cmd += ["-Pn"] if skip else discovery
     cmd += ["-p", ports] if ports else ["--top-ports", "1000"]
     if options.os_detection:
@@ -148,7 +196,7 @@ def build_commands(options: ScanOptions, privileged: bool | None = None) -> list
         cmd += ["--script", ",".join(AUDIT_SCRIPTS), "--script-timeout", "30s"]
     commands = [cmd + targets]
     if options.udp:
-        udp = base + ["-sU", "-sV", "--version-light", "--host-timeout", "180s", "-p", UDP_PORTS]
+        udp = base + ["-sU", "-sV", "--version-intensity", str(options.version_intensity), "-p", UDP_PORTS]
         udp += ["-Pn"] if skip else discovery
         commands.append(udp + targets)
     return commands
@@ -201,7 +249,7 @@ def _has_response(host_node: ET.Element, host: Host) -> bool:
 
 
 def parse_nmap_xml(xml: str) -> list[Host]:
-    if len(xml) > 64 * 1024 * 1024:
+    if len(xml) > MAX_XML_BYTES:
         raise ValueError("Rapport XML trop volumineux (maximum 64 Mio).")
     if "<!ENTITY" in xml.upper():
         raise ValueError("Les entités XML ne sont pas acceptées.")
@@ -211,8 +259,11 @@ def parse_nmap_xml(xml: str) -> list[Host]:
         raise ValueError(f"Rapport Nmap XML incomplet ou invalide : {exc}") from exc
     if root.tag != "nmaprun":
         raise ValueError("Ce fichier n'est pas un rapport XML Nmap.")
+    host_nodes = root.findall("host")
+    if len(host_nodes) > MAX_ADDRESSES:
+        raise ValueError("Le rapport XML dépasse 4 096 équipements.")
     hosts = []
-    for node in root.findall("host"):
+    for node in host_nodes:
         address = next((a for a in node.findall("address") if a.get("addrtype") == "ipv4"), None)
         if address is None:
             continue
@@ -318,10 +369,84 @@ def _read_log(path: Path, position: int = 0, limit: int = 16000) -> tuple[str, i
         return data.decode("utf-8", errors="replace"), stream.tell()
 
 
-def run_scan(options: ScanOptions, callback: Callable[[str, str], None], cancel_event: threading.Event) -> ScanResult:
-    """Run without a shell or stdin. Cancellation/timeout always reap Nmap."""
+class _NmapStream:
+    """Consume only complete direct <host> children from an append-only XML file.
+
+    Finished nodes are detached immediately. Both file size and event count are
+    bounded; a pending/truncated host is never converted into an observation.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.position = 0
+        self.parser = ET.XMLPullParser(events=("start", "end"))
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.security_tail = ""
+        self.stack: list[ET.Element] = []
+        self.host_count = 0
+
+    def read(self, on_host: Callable[[Host], None], *, drain: bool = False) -> None:
+        if not self.path.exists():
+            return
+        size = self.path.stat().st_size
+        if size > MAX_XML_BYTES:
+            raise ValueError("Rapport XML trop volumineux (maximum 64 Mio). Réduisez le périmètre.")
+        if size < self.position:
+            raise ValueError("Le rapport XML Nmap a été tronqué pendant sa lecture.")
+        # A normal poll reads up to 1 MiB, then returns control to cancellation.
+        # Once Nmap has exited, drain the remaining bytes within the same 64 MiB cap.
+        remaining = MAX_XML_BYTES if drain else 16 * XML_CHUNK_BYTES
+        with self.path.open("rb") as stream:
+            stream.seek(self.position)
+            while remaining:
+                data = stream.read(min(XML_CHUNK_BYTES, remaining))
+                if not data:
+                    break
+                self.position += len(data)
+                if self.position > MAX_XML_BYTES:
+                    raise ValueError("Rapport XML trop volumineux (maximum 64 Mio).")
+                remaining -= len(data)
+                text = self.decoder.decode(data)
+                inspected = self.security_tail + text
+                if "<!ENTITY" in inspected.upper():
+                    raise ValueError("Les entités XML ne sont pas acceptées.")
+                self.security_tail = inspected[-16:]
+                self.parser.feed(text)
+                events = cast(Iterator[tuple[str, ET.Element]], self.parser.read_events())
+                for event, node in events:
+                    if event == "start":
+                        if not self.stack and node.tag != "nmaprun":
+                            raise ValueError("Ce fichier n'est pas un rapport XML Nmap.")
+                        self.stack.append(node)
+                        continue
+                    if len(self.stack) == 2:
+                        if node.tag == "host":
+                            self.host_count += 1
+                            if self.host_count > MAX_ADDRESSES:
+                                raise ValueError("Le rapport XML dépasse 4 096 équipements par étape.")
+                            wrapper = ET.Element("nmaprun")
+                            wrapper.append(node)
+                            for host in parse_nmap_xml(ET.tostring(wrapper, encoding="unicode")):
+                                on_host(host)
+                        self.stack[0].remove(node)
+                        node.clear()
+                    self.stack.pop()
+
+
+def run_scan(
+    options: ScanOptions,
+    callback: Callable[[str, str], None],
+    cancel_event: threading.Event,
+    *,
+    on_hosts: Callable[[list[Host]], None] | None = None,
+) -> ScanResult:
+    """Run Nmap, publishing independent snapshots of fully received hosts.
+
+    Nmap's XML is read while it grows. Aborted scans retain complete host nodes
+    even during the first stage. Callbacks run on this function's calling thread.
+    """
     commands = build_commands(options)
-    executable = shutil.which(options.nmap_path)
+    executable = resolve_nmap(options.nmap_path)
     if executable is None:
         raise RuntimeError("Nmap est introuvable. Installez Nmap ou renseignez son chemin complet.")
     result = ScanResult(targets=validate_targets(options.targets), profile=options.profile)
@@ -348,13 +473,29 @@ def run_scan(options: ScanOptions, callback: Callable[[str, str], None], cancel_
                     break
                 xml_path = Path(temp) / f"scan-{index}.xml"
                 log_path = Path(temp) / f"scan-{index}.log"
-                argv = [executable] + command[1:] + ["-oX", str(xml_path)]
+                command = [executable] + command[1:]
+                argv = command + ["-oX", str(xml_path)]
                 result.commands.append(command)
                 callback("phase", f"Nmap : étape {index + 1}/{len(commands)}")
                 callback("log", shlex.join(command))
                 log_position = 0
                 next_update = time.monotonic() + 1
                 deadline_exceeded = False
+                xml_stream = _NmapStream(xml_path)
+
+                def refresh_hosts(*, drain: bool = False, stream: _NmapStream = xml_stream) -> None:
+                    received: list[Host] = []
+                    try:
+                        stream.read(received.append, drain=drain)
+                    finally:
+                        # Preserve completed hosts preceding a malformed XML suffix.
+                        if received:
+                            result.hosts = _merge_hosts(result.hosts, received)
+                            confirmed = sum(host.status == "up" for host in result.hosts)
+                            callback("phase", f"{confirmed} équipement(s) confirmé(s) · analyse en cours")
+                            if on_hosts is not None:
+                                on_hosts(copy.deepcopy(result.hosts))
+
                 with log_path.open("wb") as log:
                     try:
                         process = subprocess.Popen(
@@ -364,6 +505,7 @@ def run_scan(options: ScanOptions, callback: Callable[[str, str], None], cancel_
                         raise RuntimeError(f"Impossible de lancer Nmap : {exc}") from exc
                     try:
                         while process.poll() is None:
+                            refresh_hosts()
                             if time.monotonic() >= next_update:
                                 update, log_position = _read_log(log_path, log_position)
                                 if update.strip():
@@ -378,13 +520,14 @@ def run_scan(options: ScanOptions, callback: Callable[[str, str], None], cancel_
                                 deadline_exceeded = True
                                 result.partial = True
                                 result.warnings.append(
-                                    "Délai maximum atteint ; résultats de cette étape indisponibles."
+                                    "Délai maximum atteint ; seuls les équipements entièrement reçus sont conservés."
                                 )
                                 callback("log", result.warnings[-1])
                                 break
                         process.wait()
                     finally:
                         _terminate(process)
+                refresh_hosts(drain=True)
                 update, log_position = _read_log(log_path, log_position)
                 if update.strip():
                     callback("log", update)
@@ -397,28 +540,29 @@ def run_scan(options: ScanOptions, callback: Callable[[str, str], None], cancel_
                     raise RuntimeError(f"Nmap a échoué (code {process.returncode}).\n{log_text[-4000:]}")
                 if not xml_path.exists():
                     raise RuntimeError("Nmap n'a produit aucun rapport XML.")
-                if xml_path.stat().st_size > 64 * 1024 * 1024:
+                if xml_path.stat().st_size > MAX_XML_BYTES:
                     raise RuntimeError("Rapport XML trop volumineux (maximum 64 Mio). Réduisez le périmètre.")
                 xml = xml_path.read_text(encoding="utf-8", errors="replace")
+                completed_hosts = parse_nmap_xml(xml)
                 root = ET.fromstring(xml)
                 finished = root.find("runstats/finished")
                 if finished is not None and finished.get("exit") == "error":
                     raise RuntimeError(f"Nmap : {finished.get('errormsg', 'erreur inconnue')}")
-                result.hosts = _merge_hosts(result.hosts, parse_nmap_xml(xml))
+                result.hosts = _merge_hosts(result.hosts, completed_hosts)
                 completed_stages += 1
                 confirmed = sum(host.status == "up" for host in result.hosts)
                 callback("phase", f"{confirmed} équipement(s) confirmé(s)")
     except (RuntimeError, ValueError, OSError, ET.ParseError) as exc:
-        if not completed_stages:
+        if not completed_stages and not result.hosts:
             raise RuntimeError(str(exc)) from exc
         result.partial = True
-        result.warnings.append(f"Étape Nmap interrompue ; résultats précédents conservés : {exc}")
+        result.warnings.append(f"Étape Nmap interrompue ; équipements entièrement reçus conservés : {exc}")
         callback("log", result.warnings[-1])
     finally:
         result.finished_at = datetime.now(timezone.utc).isoformat()
     if result.cancelled:
         result.partial = True
-        result.warnings.append("Analyse annulée ; seules les étapes déjà terminées sont conservées.")
+        result.warnings.append("Analyse annulée ; seuls les équipements entièrement reçus sont conservés.")
     timed_out = [host.ip for host in result.hosts if host.timed_out]
     if timed_out:
         result.partial = True

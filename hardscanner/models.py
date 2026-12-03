@@ -71,6 +71,8 @@ class ScanOptions:
     audit: bool = False
     timeout: int = 900
     nmap_path: str = "nmap"
+    host_timeout: int = 0
+    version_intensity: int = 7
 
 
 @dataclass
