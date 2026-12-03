@@ -18,16 +18,28 @@ class GuiTests(unittest.TestCase):
 
             from hardscanner.gui import Application
         except ImportError as exc:
+            if os.environ.get("HARDSCANNER_REQUIRE_GUI") == "1":
+                raise
             self.skipTest(f"Tk unavailable: {exc}")
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:
+            if os.environ.get("HARDSCANNER_REQUIRE_GUI") == "1":
+                raise
             self.skipTest(f"Tk display unavailable: {exc}")
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(self._destroy_root, self.root)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.app = Application(self.root, demo=True, state_dir=Path(self.temp.name))
         self.root.update_idletasks()
+
+    @staticmethod
+    def _destroy_root(root):
+        # A test process creates several Tk interpreters; don't leave callbacks
+        # referring to a destroyed application's Tcl commands between tests.
+        for pending in root.tk.splitlist(root.tk.call("after", "info")):
+            root.after_cancel(pending)
+        root.destroy()
 
     def test_demo_renders_table_map_and_filter(self):
         self.assertEqual(len(self.app.hosts_tree.get_children()), 7)
@@ -91,7 +103,7 @@ class GuiTests(unittest.TestCase):
                 self.assertEqual(app.options().version_intensity, 8)
                 scan.assert_not_called()
         finally:
-            second.destroy()
+            self._destroy_root(second)
 
     def test_live_result_and_cancellation_are_saved(self):
         from hardscanner.models import Host, ScanResult, Service

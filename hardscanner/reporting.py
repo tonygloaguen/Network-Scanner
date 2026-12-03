@@ -444,7 +444,10 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
             row.append("Oui" if getattr(host, "timed_out", False) else "Non")
             row.append("Oui" if partial else "Non")
             writer.writerow([_csv_safe(value) for value in row])
-    Path(path).write_text(stream.getvalue(), encoding="utf-8-sig")
+    # csv.writer already emits CRLF. Disable platform newline translation so
+    # Windows does not turn each record separator into CRCRLF (an empty row).
+    with Path(path).open("w", encoding="utf-8-sig", newline="") as destination:
+        destination.write(stream.getvalue())
 
 
 _CSS = """

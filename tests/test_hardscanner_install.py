@@ -182,7 +182,9 @@ class ShortcutTests(unittest.TestCase):
             installer.write_shortcut(project, destination)
             text = destination.read_text(encoding="utf-8")
             self.assertIn("Terminal=false\n", text)
-            self.assertIn(f"Exec={installer.desktop_exec_argument(project / 'launch-hardscanner.sh')}\n", text)
+            self.assertIn(
+                f"Exec={installer.desktop_exec_argument(project.resolve() / 'launch-hardscanner.sh')}\n", text
+            )
             self.assertIn("Icon=network-workgroup", text)
 
     def test_relative_xdg_data_home_is_ignored(self):

@@ -14,6 +14,7 @@ import shutil
 import socket
 import threading
 import unittest
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -32,7 +33,16 @@ class _LocalHandler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        self.connection.settimeout(2)
+        # Nmap waits on its initial NULL probe before trying HTTP. Closing an
+        # idle connection within ~3 seconds is classified as "tcpwrapped".
+        # This timeout exceeds both that threshold and the NULL probe wait.
+        self.connection.settimeout(15)
+
+    def handle(self):
+        # Service probes may deliberately reset a connection after reading
+        # enough bytes. Preserve tracebacks for every unexpected exception.
+        with suppress(ConnectionError):
+            super().handle()
 
     def _respond(self, body: bool):
         self.peers.append(self.client_address[0])

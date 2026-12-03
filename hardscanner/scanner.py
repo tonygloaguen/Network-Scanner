@@ -379,7 +379,7 @@ class _NmapStream:
     def __init__(self, path: Path):
         self.path = path
         self.position = 0
-        self.parser = ET.XMLPullParser(events=("start", "end"))
+        self.parser: ET.XMLPullParser[ET.Element] = ET.XMLPullParser(events=("start", "end"))
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.security_tail = ""
         self.stack: list[ET.Element] = []

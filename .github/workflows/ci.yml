@@ -70,6 +70,8 @@ jobs:
           xvfb-run -a /usr/bin/python3 -c 'import tkinter; root = tkinter.Tk(); root.update(); root.destroy()'
 
       - name: HardScanner unit and GUI tests
+        env:
+          HARDSCANNER_REQUIRE_GUI: "1"
         run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p 'test_hardscanner_*.py' -v
 
       - name: Real Nmap integration against loopback fixtures only
@@ -114,6 +116,7 @@ jobs:
     timeout-minutes: 10
     env:
       PYTHONUTF8: "1"
+      HARDSCANNER_REQUIRE_GUI: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -133,7 +136,7 @@ jobs:
       # These tests use demonstration data and mocks; no scanner is installed.
       - name: Offline GUI, model, report and CLI smoke tests
         run: >-
-          python -m pytest -v
+          python -m pytest -v -rs
           tests/test_hardscanner_gui.py
           tests/test_hardscanner_models.py
           tests/test_hardscanner_reporting.py

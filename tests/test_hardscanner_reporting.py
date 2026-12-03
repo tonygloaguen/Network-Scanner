@@ -77,8 +77,11 @@ class ReportingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.csv"
             export_csv(result, path)
+            raw = path.read_bytes()
             with path.open(encoding="utf-8-sig", newline="") as handle:
                 rows = list(csv.reader(handle, delimiter=";"))
+        self.assertNotIn(b"\r\r\n", raw, "CSV record separators must not be translated twice on Windows.")
+        self.assertEqual(raw.count(b"\r\n"), 3)
         self.assertEqual(len(rows), 3)
         self.assertTrue(rows[1][1].startswith("'="))
         self.assertTrue(rows[1][4].startswith("'"))
