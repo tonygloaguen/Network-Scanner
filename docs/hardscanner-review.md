@@ -1,4 +1,4 @@
-# Revue technique — Network Mapper vers HardScanner 0.2.0
+# Revue technique — Network Mapper vers HardScanner 0.3.0
 
 Cette note distingue le code historique `network_mapper.py` du nouveau paquet `hardscanner`. L'ancien CLI est conservé. Les constats ci-dessous décrivent sa version examinée, pas des corrections appliquées rétroactivement à toutes ses fonctions.
 
@@ -26,6 +26,8 @@ Le projet historique apporte néanmoins des éléments utiles : normalisation MA
 | `models.py` | Objets structurés `Network`, `Host`, `Service`, `Finding`, `ScanOptions`, `ScanResult` et sérialisation |
 | `discovery.py` | Lecture locale des interfaces, routes et voisins ; aucun scan implicite ; préfixes conservés |
 | `scanner.py` | Validation des cibles et ports, commandes Nmap explicites, processus annulable, lecture progressive du XML et preuves de présence |
+| `identity.py` | Estimation du système à partir des empreintes et services, matériel distinct, provenance et contradictions conservées |
+| `elevation.py` / `_elevated.py` | Relancement Linux proposé à l'utilisateur, authentification système, transfert privé des réglages et résultats, confirmation de démarrage |
 | `audit.py` | Interprétation prudente des services et scripts ; distinction des états NSE positifs et négatifs |
 | `reporting.py` | Rapports HTML autonomes, carte SVG, exports JSON et CSV ; échappement des données reçues |
 | `gui.py` | Interface Tk/ttk, réglages/diagnostic, résultats progressifs, historique, tri et copie d'IP ; tâches longues dans un thread |
@@ -36,7 +38,7 @@ Le projet historique apporte néanmoins des éléments utiles : normalisation MA
 | `install-hardscanner.py` | Vérification locale, création de `.venv` sans pip ni réseau, raccourcis Linux |
 | `launch-hardscanner.sh` / `.bat` | Choix d'un interpréteur compatible ; Tkinter exigé uniquement pour la GUI |
 
-Les processus Nmap reçoivent une liste d'arguments, sans shell. Les cibles sont limitées à des IPv4/CIDR et à 4 096 adresses uniques. Les scripts d'audit viennent d'une liste explicite, pas de l'ensemble de la catégorie `vuln`. Les privilèges supplémentaires restent une décision de lancement, sans élévation automatique.
+Les processus Nmap reçoivent une liste d'arguments, sans shell. Les cibles sont limitées à des IPv4/CIDR et à 4 096 adresses uniques. Les scripts d'audit viennent d'une liste explicite, pas de l'ensemble de la catégorie `vuln`. Le relancement privilégié Linux demande une décision explicite et une authentification système ; le mot de passe n'est jamais traité par HardScanner.
 
 Les statuts séparent la réponse observée (`up`), l'adresse sans preuve (`unconfirmed`) et le cache voisin (`observed`). Cette séparation évite de compter toutes les cibles `-Pn` comme actives. Les cartes utilisent les préfixes connus, sans fabriquer de masque `/24` à partir d'une adresse isolée.
 
@@ -50,9 +52,21 @@ Les préférences et l'historique GUI sont distincts des exports demandés par l
 
 L'installateur vérifie Python/Tk sans ouvrir de fenêtre. Il prépare un environnement avec `venv --without-pip`, sans téléchargement. Un `.venv` existant incompatible n'est jamais écrasé implicitement. Sous Linux, il génère un fichier `.desktop` dans le projet ; l'option `--desktop` installe également ce raccourci dans le menu utilisateur. Le lanceur permet les commandes CLI et les exports même si Tkinter est absent.
 
+## Identification et droits dans la version 0.3.0
+
+L'inventaire ajoute des requêtes d'identité SMB/RDP/NetBIOS à la détection des services, indépendamment des contrôles de sécurité. Le XML conserve désormais le type de système annoncé par chaque service. L'estimation finale précise sa source ; `os_accuracy` reste réservé au pourcentage d'une empreinte Nmap. Une déduction à partir d'une bannière ne reçoit pas de pourcentage inventé. Un port ouvert seul ne constitue jamais une identité Windows, et les versions NTLM communes à plusieurs éditions ne sont pas transformées en édition précise.
+
+L'option `-O` n'ajoute plus `--osscan-limit`, qui excluait certains hôtes avant même la tentative d'empreinte. Une empreinte insuffisante reste possible. Une déclaration SMB explicite prend le relais d'une empreinte inférieure à 90 % ; le nom initial et son véritable pourcentage restent dans les preuves, tandis que le système retenu ne reprend pas ce pourcentage. Les observations contradictoires restent visibles et les exports ne présentent pas une absence d'identification comme une certitude sur le système. Le profil Découverte reste limité à la présence réseau.
+
+Les champs `hardware` et `hardware_source` sont indépendants du système estimé et de sa source. Un indice Raspberry Pi dans le fabricant de l'interface ou le nom d'hôte ne devient pas une affirmation de distribution Linux. Les anciens JSON, dépourvus de ces nouveaux champs facultatifs, restent lisibles. Les sorties HTML/SVG échappent ces données distantes ; les nouvelles colonnes CSV reçoivent la même protection contre les formules que le reste de l'inventaire.
+
+La GUI propose un relancement administrateur sous Linux lorsque l'utilisateur sélectionne une option qui l'exige. Le système assure l'authentification avec `pkexec` ou `sudo` dans un terminal ; les arguments sont transmis sans shell. Le choix automatique du terminal intervient si `pkexec` est absent ; le bouton **Redémarrer via sudo…** permet de le choisir explicitement, même si `pkexec` est installé mais inutilisable dans la session. Un transfert temporaire privé conserve les réglages et le résultat courant. La fenêtre initiale n'est fermée qu'après le démarrage effectif de la nouvelle interface. La session administrateur utilise son propre historique et ne reprend pas le dossier d'état utilisateur. Aucun scan ne démarre simplement en cochant une option ou en acceptant le relancement.
+
+Les tests automatisés du relancement simulent l'authentification et le démarrage : ils n'accordent aucun privilège et ne valident pas tous les agents Polkit, bureaux Linux ou configurations d'affichage. Une vérification interactive dans la session de l'utilisateur reste nécessaire.
+
 ## Portée et suites possibles
 
-La version 0.2.0 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
+La version 0.3.0 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
 
 Les extensions utiles seraient l'import de baux DHCP et de tables ARP des routeurs, puis SNMP/LLDP pour les liens physiques, l'historique comparatif des scans, IPv6 et une corrélation CVE fondée sur des identifiants fiables et des avis éditeur. Chacune doit conserver la provenance et le niveau de confiance des informations.
 

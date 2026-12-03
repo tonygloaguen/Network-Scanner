@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -126,6 +126,211 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(self.app.options().host_timeout, 45)
             self.assertEqual(self.app.options().version_intensity, 8)
             scan.assert_not_called()
+
+    def test_admin_checkbox_can_decline_restart_without_losing_results(self):
+        before = self.app.result
+        with (
+            patch("hardscanner.gui.is_privileged", return_value=False),
+            patch("hardscanner.gui.messagebox.askyesno", return_value=False) as question,
+            patch("hardscanner.gui.start_restart") as restart,
+            patch("hardscanner.gui.run_scan") as scan,
+            patch.object(self.root, "destroy") as destroy,
+        ):
+            self.app.option_checks[1].invoke()
+            self.assertTrue(self.app.os_detection.get())
+            question.assert_called_once()
+            self.app.option_checks[1].invoke()
+            self.assertFalse(self.app.os_detection.get())
+            question.assert_called_once()  # Unchecking must not ask for elevation.
+            restart.assert_not_called()
+            scan.assert_not_called()
+            destroy.assert_not_called()
+        self.assertIs(self.app.result, before)
+        self.assertIsNone(self.app.pending_restart)
+
+    def test_admin_checkbox_does_not_restart_an_existing_admin_session(self):
+        with (
+            patch("hardscanner.gui.is_privileged", return_value=True),
+            patch("hardscanner.gui.messagebox.askyesno") as question,
+            patch("hardscanner.gui.start_restart") as restart,
+        ):
+            self.app.option_checks[2].invoke()
+            self.assertTrue(self.app.udp.get())
+            question.assert_not_called()
+            restart.assert_not_called()
+
+    def test_start_with_admin_options_offers_restart_instead_of_scan_error(self):
+        self.app.targets.insert("1.0", "192.0.2.0/24")
+        self.app.os_detection.set(True)
+        before = self.app.result
+        with (
+            patch("hardscanner.gui.is_privileged", return_value=False),
+            patch("hardscanner.gui.messagebox.askyesno", return_value=False) as question,
+            patch("hardscanner.gui.messagebox.showerror") as error,
+            patch("hardscanner.gui.run_scan") as scan,
+        ):
+            self.app.start_scan()
+            question.assert_called_once()
+            error.assert_not_called()
+            scan.assert_not_called()
+        self.assertIs(self.app.result, before)
+        self.assertFalse(self.app.running)
+
+    def test_failed_authentication_keeps_original_window_and_settings(self):
+        self.app.targets.insert("1.0", "192.0.2.0/24")
+        self.app.os_detection.set(True)
+        self.app.version_intensity.set("8")
+        before = self.app.result
+        pending = Mock()
+        pending.poll.side_effect = ["pending", "failed"]
+        pending.error = "Authentification annulée."
+        with (
+            patch("hardscanner.gui.is_privileged", return_value=False),
+            patch("hardscanner.gui.messagebox.askyesno", return_value=True),
+            patch("hardscanner.gui.start_restart", return_value=pending) as restart,
+            patch("hardscanner.gui.messagebox.showwarning") as warning,
+            patch.object(self.root, "destroy") as destroy,
+        ):
+            self.app.restart_as_admin()
+            settings, result = restart.call_args.args
+            self.assertEqual(settings["targets"], "192.0.2.0/24")
+            self.assertEqual(settings["version_intensity"], 8)
+            self.assertTrue(settings["os_detection"])
+            self.assertIs(result, before)
+            self.assertTrue(self.app._busy())
+            self.assertEqual(str(self.app.start_button["state"]), "disabled")
+            self.app._poll_restart()
+            destroy.assert_not_called()
+            pending.cleanup.assert_not_called()
+            self.app._poll_restart()
+            pending.cleanup.assert_called_once()
+            warning.assert_called_once()
+            destroy.assert_not_called()
+        self.assertIs(self.app.result, before)
+        self.assertIsNone(self.app.pending_restart)
+        self.assertFalse(self.app._busy())
+        self.assertEqual(str(self.app.start_button["state"]), "normal")
+        self.assertEqual(self.app.targets.get("1.0", "end").strip(), "192.0.2.0/24")
+
+    def test_restart_closes_original_window_only_after_child_is_ready(self):
+        pending = Mock()
+        pending.poll.side_effect = ["pending", "ready"]
+        pending.error = ""
+        self.app.pending_restart = pending
+        with patch.object(self.root, "destroy") as destroy:
+            self.app._poll_restart()
+            destroy.assert_not_called()
+            self.app._poll_restart()
+            destroy.assert_called_once()
+            self.app._poll_restart()
+            destroy.assert_called_once()
+        pending.cleanup.assert_called_once()
+        self.assertIsNone(self.app.pending_restart)
+
+    def test_sudo_preference_button_selects_terminal_authentication(self):
+        from tkinter import ttk
+
+        pending = Mock()
+        with (
+            patch("hardscanner.gui.is_privileged", return_value=False),
+            patch("hardscanner.gui.messagebox.askyesno", return_value=True),
+            patch("hardscanner.gui.start_restart", return_value=pending) as restart,
+        ):
+            self.app.preferences()
+            buttons = []
+            children = list(self.root.winfo_children())
+            while children:
+                widget = children.pop()
+                children.extend(widget.winfo_children())
+                if isinstance(widget, ttk.Button) and widget.cget("text") == "Redémarrer via sudo…":
+                    buttons.append(widget)
+            self.assertEqual(len(buttons), 1)
+            buttons[0].invoke()
+            restart.assert_called_once()
+            self.assertEqual(restart.call_args.kwargs, {"prefer_sudo": True})
+            self.assertIs(self.app.pending_restart, pending)
+
+    def test_restart_poll_and_cleanup_errors_release_the_original_interface(self):
+        pending = Mock()
+        pending.poll.side_effect = OSError("handoff unreadable")
+        pending.cleanup.side_effect = OSError("cleanup unavailable")
+        pending.error = ""
+        self.app.pending_restart = pending
+        self.app.start_button.configure(state="disabled")
+        before = self.app.result
+        with (
+            patch("hardscanner.gui.messagebox.showwarning") as warning,
+            patch.object(self.root, "destroy") as destroy,
+        ):
+            self.app._poll_restart()
+            warning.assert_called_once()
+            self.assertIn("handoff unreadable", warning.call_args.args[1])
+            destroy.assert_not_called()
+        pending.cleanup.assert_called_once()
+        self.assertIsNone(self.app.pending_restart)
+        self.assertFalse(self.app._busy())
+        self.assertIs(self.app.result, before)
+        self.assertEqual(str(self.app.start_button["state"]), "normal")
+
+    def test_resumed_admin_session_restores_form_and_result_without_scanning(self):
+        from hardscanner.gui import Application
+
+        before = self.app.result
+        settings = {
+            "targets": "192.0.2.0/24",
+            "profile": "thorough",
+            "ports": "22,445,3389",
+            "os_detection": True,
+            "udp": True,
+            "traceroute": True,
+            "audit": True,
+            "skip_discovery": True,
+            "timeout": 1200,
+            "host_timeout": 45,
+            "version_intensity": 9,
+            "nmap_path": "nmap",
+        }
+        self._clear_root(self.root)
+        with (
+            patch.object(Application, "_load_networks"),
+            patch("hardscanner.gui.is_privileged", return_value=True),
+            patch("hardscanner.gui.run_scan") as scan,
+            patch("hardscanner.gui.start_restart") as restart,
+        ):
+            self.app = Application(
+                self.root, state_dir=Path(self.temp.name), resume_settings=settings, resume_result=before
+            )
+            self.assertEqual(self.app._form_settings(), settings)
+            self.assertIs(self.app.result, before)
+            self.assertEqual(len(self.app.hosts_tree.get_children()), len(before.hosts))
+            self.assertIn("Administrateur", self.root.title())
+            scan.assert_not_called()
+            restart.assert_not_called()
+        self.assertFalse(self.app.running)
+
+    def test_discovery_and_hardware_identity_are_explained_separately(self):
+        from hardscanner.gui import host_text
+        from hardscanner.models import Host, ScanResult
+
+        unknown = Host("192.0.2.2")
+        raspberry = Host(
+            "192.0.2.3",
+            os="Linux 6.x",
+            os_accuracy=98,
+            os_source="Empreinte TCP/IP Nmap",
+            vendor="Raspberry Pi Trading Ltd",
+            hardware="Raspberry Pi (fabricant MAC)",
+            hardware_source="Fabricant de l'adresse MAC",
+        )
+        self.app.set_result(ScanResult(profile="discovery", hosts=[unknown, raspberry]))
+        self.assertEqual(self.app.hosts_tree.set("0", "os"), "Non recherché")
+        self.assertIn("Raspberry Pi", self.app.hosts_tree.set("1", "hardware"))
+        self.assertIn("Linux", self.app.hosts_tree.set("1", "os"))
+        details = host_text(raspberry)
+        self.assertIn("Source OS :", details)
+        self.assertIn("Source matériel :", details)
+        self.assertIn("empreinte Nmap 98 %", details)
+        self.assertNotIn("Raspberry Pi OS", details)
 
     def test_live_result_and_cancellation_are_saved(self):
         from hardscanner.models import Host, ScanResult, Service

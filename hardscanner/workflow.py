@@ -4,12 +4,14 @@ import ipaddress
 
 from .audit import analyze_host
 from .discovery import read_neighbors
+from .identity import identify_host
 from .models import Network, ScanResult
 
 
 def enrich_result(result: ScanResult, networks: list[Network]) -> ScanResult:
     result.networks = networks
     for host in result.hosts:
+        identify_host(host)
         host.findings = analyze_host(host)
     if result.cancelled:
         return result
@@ -27,4 +29,6 @@ def enrich_result(result: ScanResult, networks: list[Network]) -> ScanResult:
             previous.mac = previous.mac or neighbor.mac
             previous.evidence += neighbor.evidence
             previous.evidence.append("Cache voisin local : cette observation ne confirme pas une présence actuelle.")
+    for host in result.hosts:
+        identify_host(host)
     return result

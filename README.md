@@ -1,4 +1,6 @@
-> **HardScanner 0.2.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
+> **HardScanner 0.3.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
+>
+> Les options OS/UDP/sauts proposent désormais un redémarrage administrateur sous Linux, avec authentification système et conservation des réglages et résultats affichés. L'inventaire croise les empreintes Nmap et les indices SMB/RDP ; le matériel Raspberry Pi est distingué du système installé, avec les sources d'identification. Le profil Découverte recherche uniquement la présence des équipements.
 >
 > Vérifier : `python3 install-hardscanner.py --check`. Préparer l'environnement sans téléchargement ni pip : `python3 install-hardscanner.py` ; utiliser `python` sous Windows. Python ≥ 3.10 avec Tkinter est nécessaire à l'installation graphique ; Nmap est requis pour scanner.
 >

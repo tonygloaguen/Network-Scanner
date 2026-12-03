@@ -18,6 +18,7 @@ class Service:
     cpes: list[str] = field(default_factory=list)
     scripts: dict[str, str] = field(default_factory=dict)
     tunnel: str = ""
+    os_type: str = ""
 
 
 @dataclass
@@ -49,6 +50,9 @@ class Host:
     hops: list[dict] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
     timed_out: bool = False
+    os_source: str = ""
+    hardware: str = ""
+    hardware_source: str = ""
 
 
 @dataclass
@@ -197,7 +201,7 @@ def _network_from_dict(value):
 def _service_from_dict(value):
     raw = _object(value, Service, "service")
     raw["port"] = _number(raw.get("port"), "service.port", 1, 65535)
-    for key in ("protocol", "state", "name", "product", "version", "extra", "tunnel"):
+    for key in ("protocol", "state", "name", "product", "version", "extra", "tunnel", "os_type"):
         if key in raw:
             raw[key] = _text(raw[key], f"service.{key}")
     if raw.get("protocol", "tcp") not in {"tcp", "udp", "sctp"}:
@@ -235,7 +239,18 @@ def _finding_from_dict(value):
 def _host_from_dict(value):
     raw = _object(value, Host, "équipement")
     raw["ip"] = _ipv4(raw.get("ip"), "équipement.ip")
-    for key in ("status", "reason", "hostname", "mac", "vendor", "os", "device_type"):
+    for key in (
+        "status",
+        "reason",
+        "hostname",
+        "mac",
+        "vendor",
+        "os",
+        "device_type",
+        "os_source",
+        "hardware",
+        "hardware_source",
+    ):
         if key in raw:
             raw[key] = _text(raw[key], f"équipement.{key}", 4096)
     raw.setdefault("status", "unconfirmed")

@@ -43,6 +43,18 @@ def _ip_sort(host: Host) -> tuple:
         return (9, host.ip)
 
 
+def _os_label(host: Host) -> str:
+    label = host.os or "Système non identifié"
+    if host.os and host.os_accuracy:
+        label += f" — empreinte Nmap : {host.os_accuracy} %"
+    return label
+
+
+def _os_source(host: Host) -> str:
+    # Older reports have no explicit source; their percentage was a Nmap match.
+    return host.os_source or ("Empreinte Nmap" if host.os_accuracy else "Source non enregistrée")
+
+
 def _groups(result: ScanResult) -> list[tuple[str, str, list[Host]]]:
     """Use only explicitly known prefixes. A guessed /24 is never a network fact."""
     known = {}
@@ -83,7 +95,7 @@ def topology_svg(result: ScanResult) -> str:
     """Return a self-contained SVG; edges are membership, never inferred cables."""
     groups = _groups(result)
     width = 1120
-    height = 188 + sum(95 + math.ceil(len(hosts) / 3) * 178 for _, _, hosts in groups)
+    height = 188 + sum(95 + math.ceil(len(hosts) / 3) * 230 for _, _, hosts in groups)
     if not groups:
         height += 140
     parts = [
@@ -123,7 +135,7 @@ def topology_svg(result: ScanResult) -> str:
         card_top = y + 71
         for index, host in enumerate(hosts):
             column, row = index % 3, index // 3
-            x, cy = 34 + column * 358, card_top + row * 178
+            x, cy = 34 + column * 358, card_top + row * 230
             confirmed = host.status == "up"
             accent = "#0f766e" if confirmed else "#b45309"
             status = STATUS_LABELS.get(host.status, host.status)
@@ -135,24 +147,38 @@ def topology_svg(result: ScanResult) -> str:
                 ports += f" +{len(open_services) - 5}"
             os_text = host.os or "Système non identifié"
             if host.os and host.os_accuracy:
-                os_text += f" ({host.os_accuracy} %)"
+                os_text += f" (Nmap {host.os_accuracy} %)"
             parts += [
+                "<g><title>"
+                + _escape(
+                    f"{host.ip}\n{_os_label(host)}\nSource OS : {_os_source(host)}\n"
+                    f"Matériel : {host.hardware or 'Non identifié'}\n"
+                    f"Source matériel : {host.hardware_source or 'Non observée'}"
+                )
+                + "</title>",
                 f'<path d="M {x + 166} {cy - 16} V {cy}" stroke="#a8b8c9" stroke-width="2" stroke-dasharray="4 4"/>',
-                f'<rect x="{x}" y="{cy}" width="336" height="151" rx="12" fill="#ffffff" stroke="#d5e0eb"/>',
-                f'<rect x="{x}" y="{cy}" width="5" height="151" rx="2" fill="{accent}"/>',
+                f'<rect x="{x}" y="{cy}" width="336" height="204" rx="12" fill="#ffffff" stroke="#d5e0eb"/>',
+                f'<rect x="{x}" y="{cy}" width="5" height="204" rx="2" fill="{accent}"/>',
                 f'<text x="{x + 18}" y="{cy + 29}" fill="#112238" font-size="17" font-weight="700" '
                 f'font-family="Arial,sans-serif">{_escape(host.ip)}</text>',
                 f'<text x="{x + 18}" y="{cy + 50}" fill="#334155" font-size="12" font-family="Arial,sans-serif">'
                 f"{_escape(_short(host.hostname or host.vendor or 'Nom non résolu', 43))}</text>",
                 f'<text x="{x + 18}" y="{cy + 74}" fill="#526277" font-size="12" font-family="Arial,sans-serif">'
                 f"{_escape(_short(os_text, 43))}</text>",
-                f'<text x="{x + 18}" y="{cy + 97}" fill="#526277" font-size="11" font-family="Arial,sans-serif">'
+                f'<text x="{x + 18}" y="{cy + 92}" fill="#526277" font-size="10" font-family="Arial,sans-serif">'
+                f"{_escape(_short('Source OS : ' + (_os_source(host) if host.os else 'Non observée'), 51))}</text>",
+                f'<text x="{x + 18}" y="{cy + 116}" fill="#334155" font-size="12" font-family="Arial,sans-serif">'
+                f"{_escape(_short('Matériel : ' + (host.hardware or 'Non identifié'), 43))}</text>",
+                f'<text x="{x + 18}" y="{cy + 134}" fill="#526277" font-size="10" font-family="Arial,sans-serif">'
+                f"{_escape(_short('Source : ' + (host.hardware_source or 'Non observée'), 51))}</text>",
+                f'<text x="{x + 18}" y="{cy + 159}" fill="#526277" font-size="11" font-family="Arial,sans-serif">'
                 f"{_escape(_short(ports, 47))}</text>",
-                f'<text x="{x + 18}" y="{cy + 128}" fill="{accent}" font-size="11" font-weight="700" '
+                f'<text x="{x + 18}" y="{cy + 185}" fill="{accent}" font-size="11" font-weight="700" '
                 f'font-family="Arial,sans-serif">{_escape(status.upper())} · {len(host.findings)} point(s) à '
                 f"examiner</text>",
+                "</g>",
             ]
-        y += 95 + math.ceil(len(hosts) / 3) * 178
+        y += 95 + math.ceil(len(hosts) / 3) * 230
     parts.append("</svg>")
     return "\n".join(parts)
 
@@ -170,6 +196,7 @@ def _service_table(host: Host) -> str:
                     service.state,
                     service.name,
                     version,
+                    service.os_type,
                     ", ".join(service.cpes),
                 ]
             )
@@ -179,7 +206,9 @@ def _service_table(host: Host) -> str:
         return '<p class="muted">Aucun service observé. Cela ne démontre pas l’absence de service.</p>'
     return (
         '<div class="table-scroll"><table><thead><tr><th>Port</th><th>État</th><th>Service</th><th>Produit / '
-        "version observés</th><th>CPE</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+        "version observés</th><th>OS annoncé</th><th>CPE</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table></div>"
     )
 
 
@@ -193,9 +222,6 @@ def _host_details(host: Host, index: int) -> str:
             '<aside class="warning"><strong>Inventaire incomplet pour cet équipement.</strong> Le délai Nmap par '
             "hôte a été atteint ; les services absents de ce rapport peuvent ne pas avoir été examinés.</aside>"
         )
-    os_label = host.os or "Non identifié"
-    if host.os_accuracy:
-        os_label += f" — correspondance Nmap : {host.os_accuracy} %"
     parts.append(
         '<dl class="facts">'
         + "".join(
@@ -205,7 +231,10 @@ def _host_details(host: Host, index: int) -> str:
                 ("Motif Nmap", host.reason),
                 ("Adresse MAC", host.mac),
                 ("Fabricant", host.vendor),
-                ("Système", os_label),
+                ("Système estimé", _os_label(host)),
+                ("Source du système", _os_source(host) if host.os else ""),
+                ("Matériel estimé", host.hardware),
+                ("Source du matériel", host.hardware_source),
                 ("Type", host.device_type),
             ]
         )
@@ -214,7 +243,7 @@ def _host_details(host: Host, index: int) -> str:
     parts.append(_service_table(host))
     if host.evidence:
         parts.append(
-            "<h4>Preuves de présence</h4><ul>"
+            "<h4>Observations de présence et d’identité</h4><ul>"
             + "".join(f"<li>{_escape(item)}</li>" for item in host.evidence)
             + "</ul>"
         )
@@ -323,7 +352,8 @@ def _html_report(result: ScanResult) -> str:
     )
     parts.append(
         '<section class="panel"><h2>Inventaire</h2><div class="table-scroll"><table><thead><tr><th>Adresse '
-        "IP</th><th>Nom / fabricant</th><th>Présence</th><th>Système observé</th><th>Ports ouverts</th><th>"
+        "IP</th><th>Nom / fabricant</th><th>Présence</th><th>Système estimé</th><th>Matériel estimé</th>"
+        "<th>Ports ouverts</th><th>"
         "Points de sécurité</th></tr></thead><tbody>"
     )
     hosts = sorted(result.hosts, key=_ip_sort)
@@ -332,11 +362,13 @@ def _html_report(result: ScanResult) -> str:
             f'<tr><td><a href="#host-{index}">{_escape(host.ip)}</a></td><td>'
             f"{_escape(host.hostname or host.vendor or '—')}</td><td>"
             f"{_escape(STATUS_LABELS.get(host.status, host.status))}</td><td>"
-            f"{_escape(host.os or 'Non identifié')}</td><td>{sum(s.state == 'open' for s in host.services)}</td>"
+            f'{_escape(_os_label(host))}<br><span class="muted">'
+            f"{_escape(_os_source(host) if host.os else '')}</span></td><td>"
+            f"{_escape(host.hardware or 'Non identifié')}</td><td>{sum(s.state == 'open' for s in host.services)}</td>"
             f"<td>{len(host.findings)}</td></tr>"
         )
     if not hosts:
-        parts.append('<tr><td colspan="6">Aucun équipement observé dans ce résultat.</td></tr>')
+        parts.append('<tr><td colspan="7">Aucun équipement observé dans ce résultat.</td></tr>')
     parts.append('</tbody></table></div></section><section class="panel"><h2>Détails et preuves</h2>')
     parts.extend(_host_details(host, index) for index, host in enumerate(hosts))
     parts.append(
@@ -345,8 +377,11 @@ def _html_report(result: ScanResult) -> str:
         "préalable (-Pn) suppose la disponibilité d’une cible ; il ne constitue pas une preuve de présence.</li>"
         "<li>Un port filtré ou ouvert|filtré n’est pas compté comme ouvert.</li><li>Les versions sont celles "
         "exposées par les services. Une bannière ou un numéro de version ne prouve pas une vulnérabilité ; des "
-        "correctifs peuvent être rétroportés.</li><li>L’identification du système est une estimation de Nmap. Le "
-        "pourcentage indique la correspondance d’empreinte, pas une certitude absolue.</li><li>Les scripts "
+        "correctifs peuvent être rétroportés.</li><li>Le système estimé provient d’une empreinte Nmap ou "
+        "d’indices des services ; sa source est indiquée. Un pourcentage concerne uniquement une "
+        "correspondance d’empreinte Nmap, pas une certitude absolue.</li><li>Le matériel et le système sont "
+        "distincts : identifier un Raspberry Pi ne permet pas de connaître sa distribution Linux. Un "
+        "fabricant MAC identifie une interface, et un nom d’hôte reste un indice déclaratif.</li><li>Les scripts "
         "choisis vérifient un périmètre limité. L’absence de résultat ne signifie pas l’absence de "
         "vulnérabilité.</li><li>Un réseau adjacent doit disposer d’une route et autoriser les sondes. ARP ne "
         "traverse pas les routeurs.</li></ul></section>"
@@ -402,7 +437,7 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
             "MAC",
             "Fabricant",
             "OS",
-            "Confiance OS (%)",
+            "Correspondance empreinte Nmap (%)",
             "Port",
             "Protocole",
             "État port",
@@ -411,6 +446,10 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
             "Version",
             "CPE",
             "Points de sécurité",
+            "Source OS",
+            "Matériel estimé",
+            "Source matériel",
+            "OS annoncé par le service",
             "Délai hôte atteint",
             "Analyse partielle",
         ]
@@ -425,7 +464,7 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
                 host.mac,
                 host.vendor,
                 host.os,
-                host.os_accuracy,
+                host.os_accuracy if host.os and host.os_accuracy else "",
             ]
             row += (
                 [
@@ -441,6 +480,14 @@ def export_csv(result: ScanResult, path: str | Path) -> None:
                 else [""] * 7
             )
             row.append(" | ".join(finding.title for finding in host.findings))
+            row.extend(
+                [
+                    _os_source(host) if host.os else "",
+                    host.hardware,
+                    host.hardware_source,
+                    service.os_type if service else "",
+                ]
+            )
             row.append("Oui" if getattr(host, "timed_out", False) else "Non")
             row.append("Oui" if partial else "Non")
             writer.writerow([_csv_safe(value) for value in row])

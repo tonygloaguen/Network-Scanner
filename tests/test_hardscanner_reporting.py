@@ -108,10 +108,67 @@ class ReportingTests(unittest.TestCase):
         result = ScanResult(targets=["10.0.0.0/24"], hosts=[Host(f"10.0.0.{i}") for i in range(1, 21)])
         root = ET.fromstring(topology_svg(result))
         self.assertGreater(int(root.attrib["height"]), 1000)
-        cards = [node for node in root if node.tag.endswith("rect") and node.get("width") == "336"]
+        cards = [node for node in root.iter() if node.tag.endswith("rect") and node.get("width") == "336"]
         self.assertEqual(len(cards), 20)
         positions = {(node.get("x"), node.get("y")) for node in cards}
         self.assertEqual(len(positions), 20)
+
+    def test_identity_sources_and_hardware_are_distinct_and_escaped_in_all_exports(self):
+        attack = '<script>alert("identity")</script>'
+        host = Host(
+            "10.0.0.1",
+            os="Debian GNU/Linux",
+            os_source=attack,
+            hardware="Raspberry Pi (probable)",
+            hardware_source=attack,
+            services=[Service(22, os_type=attack)],
+        )
+        result = ScanResult(hosts=[host])
+        with tempfile.TemporaryDirectory() as directory:
+            html_path = Path(directory) / "report.html"
+            csv_path = Path(directory) / "report.csv"
+            export_html(result, html_path)
+            export_csv(result, csv_path)
+            output = html_path.read_text()
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                row = next(csv.DictReader(handle, delimiter=";"))
+        svg = topology_svg(result)
+        ET.fromstring(svg)
+        for document in (output, svg):
+            self.assertNotIn("<script>", document)
+            self.assertIn("&lt;script&gt;", document)
+            self.assertIn("Debian GNU/Linux", document)
+            self.assertIn("Raspberry Pi (probable)", document)
+            self.assertNotIn("0 %", document)
+            self.assertNotIn("100 %", document)
+        self.assertIn("Source du système", output)
+        self.assertIn("Source du matériel", output)
+        self.assertEqual(row["OS"], "Debian GNU/Linux")
+        self.assertEqual(row["Correspondance empreinte Nmap (%)"], "")
+        self.assertEqual(row["Source OS"], attack)
+        self.assertEqual(row["Matériel estimé"], "Raspberry Pi (probable)")
+        self.assertEqual(row["Source matériel"], attack)
+        self.assertEqual(row["OS annoncé par le service"], attack)
+
+    def test_fingerprint_percentage_and_csv_formula_protection_on_identity_fields(self):
+        host = Host(
+            "10.0.0.1",
+            os="Linux 6.x",
+            os_accuracy=96,
+            os_source="Empreinte Nmap",
+            hardware="=malicious()",
+            hardware_source="@formula",
+        )
+        result = ScanResult(hosts=[host])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.csv"
+            export_csv(result, path)
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                row = next(csv.DictReader(handle, delimiter=";"))
+        self.assertEqual(row["Correspondance empreinte Nmap (%)"], "96")
+        self.assertEqual(row["Matériel estimé"], "'=malicious()")
+        self.assertEqual(row["Source matériel"], "'@formula")
+        self.assertIn("Nmap 96 %", topology_svg(result))
 
     def test_demo_svg_discloses_fictitious_data_without_changing_map_dimensions(self):
         result = ScanResult(hosts=[Host("10.0.0.1")])

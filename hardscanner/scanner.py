@@ -20,11 +20,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
+from .identity import NMAP_OS_SOURCE, identify_host
 from .models import Host, ScanOptions, ScanResult, Service
 
 MAX_ADDRESSES = 4096
 MAX_XML_BYTES = 64 * 1024 * 1024
 XML_CHUNK_BYTES = 64 * 1024
+IDENTITY_SCRIPTS = ("smb-os-discovery", "rdp-ntlm-info", "nbstat")
+UDP_IDENTITY_SCRIPTS = ("nbstat", "snmp-info", "snmp-sysdescr")
 AUDIT_SCRIPTS = (
     "smb-protocols",
     "smb2-security-mode",
@@ -187,17 +190,20 @@ def build_commands(options: ScanOptions, privileged: bool | None = None) -> list
     cmd += ["-Pn"] if skip else discovery
     cmd += ["-p", ports] if ports else ["--top-ports", "1000"]
     if options.os_detection:
-        cmd += ["-O", "--osscan-limit"]
+        # An explicit request should also try hosts without both an open and
+        # closed port. Nmap itself reports weaker matches with their accuracy.
+        cmd += ["-O"]
     if options.traceroute:
         # Nmap does not implement traceroute with a TCP connect scan.
         cmd[cmd.index("-sT")] = "-sS"
         cmd += ["--traceroute"]
-    if options.audit:
-        cmd += ["--script", ",".join(AUDIT_SCRIPTS), "--script-timeout", "30s"]
+    scripts = IDENTITY_SCRIPTS + (AUDIT_SCRIPTS if options.audit else ())
+    cmd += ["--script", ",".join(scripts), "--script-timeout", "30s"]
     commands = [cmd + targets]
     if options.udp:
         udp = base + ["-sU", "-sV", "--version-intensity", str(options.version_intensity), "-p", UDP_PORTS]
         udp += ["-Pn"] if skip else discovery
+        udp += ["--script", ",".join(UDP_IDENTITY_SCRIPTS), "--script-timeout", "30s"]
         commands.append(udp + targets)
     return commands
 
@@ -295,6 +301,7 @@ def parse_nmap_xml(xml: str) -> list[Host]:
                     version=values.get("version", ""),
                     extra=values.get("extrainfo", ""),
                     tunnel=values.get("tunnel", ""),
+                    os_type=values.get("ostype", ""),
                     cpes=[c.text for c in service.findall("cpe") if c.text] if service is not None else [],
                     scripts=_scripts(port),
                 )
@@ -306,6 +313,9 @@ def parse_nmap_xml(xml: str) -> list[Host]:
         if matches:
             host.os = matches[0].get("name", "")
             host.os_accuracy = _integer(matches[0].get("accuracy"))
+            if not 0 <= host.os_accuracy <= 100:
+                raise ValueError("La précision de l'empreinte Nmap doit être comprise entre 0 et 100.")
+            host.os_source = NMAP_OS_SOURCE
             osclass = matches[0].find("osclass")
             if osclass is not None:
                 host.device_type = osclass.get("type", "") or host.device_type
@@ -318,7 +328,7 @@ def parse_nmap_xml(xml: str) -> list[Host]:
             host.evidence.append("Aucune réponse prouvant la présence de cette adresse")
         if host.timed_out:
             host.evidence.append("Délai Nmap dépassé pour cet équipement ; inventaire incomplet")
-        hosts.append(host)
+        hosts.append(identify_host(host))
     return hosts
 
 
@@ -332,10 +342,15 @@ def _merge_hosts(existing: list[Host], incoming: list[Host]) -> list[Host]:
         if new.status == "up":
             old.status = "up"
             old.reason = new.reason
-        for name in ("hostname", "mac", "vendor", "os", "device_type"):
+        for name in ("hostname", "mac", "vendor", "device_type", "hardware", "hardware_source"):
             if getattr(new, name):
                 setattr(old, name, getattr(new, name))
-        old.os_accuracy = max(old.os_accuracy, new.os_accuracy)
+        # Keep each fingerprint name paired with its own accuracy; a generic
+        # UDP service estimate must not replace a TCP fingerprint at 98%.
+        old_fingerprint = bool(old.os and (old.os_accuracy or old.os_source == NMAP_OS_SOURCE))
+        new_fingerprint = bool(new.os and (new.os_accuracy or new.os_source == NMAP_OS_SOURCE))
+        if new.os and (not old.os or (new_fingerprint and (not old_fingerprint or new.os_accuracy > old.os_accuracy))):
+            old.os, old.os_accuracy, old.os_source = new.os, new.os_accuracy, new.os_source
         old.timed_out = old.timed_out or new.timed_out
         services = {(s.protocol, s.port): s for s in old.services}
         services.update({(s.protocol, s.port): s for s in new.services})
@@ -346,6 +361,7 @@ def _merge_hosts(existing: list[Host], incoming: list[Host]) -> list[Host]:
         old.evidence = list(dict.fromkeys(old.evidence + new.evidence))
         if old.status == "up":
             old.evidence = [e for e in old.evidence if not e.startswith("Aucune réponse")]
+        identify_host(old)
     return sorted(indexed.values(), key=lambda h: int(ipaddress.IPv4Address(h.ip)))
 
 

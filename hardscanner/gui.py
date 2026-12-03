@@ -7,7 +7,7 @@ import shlex
 import threading
 import time
 import tkinter as tk
-from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
@@ -16,10 +16,12 @@ from . import __version__
 from .audit import analyze_host
 from .demo import demo_result
 from .discovery import detect_environment
+from .elevation import PendingRestart, start_restart
+from .identity import identify_host
 from .importing import import_nmap_xml
 from .models import Host, Network, ScanOptions, ScanResult
 from .reporting import export_csv, export_html, export_json, export_svg
-from .scanner import build_commands, resolve_nmap, run_scan, validate_targets
+from .scanner import build_commands, is_privileged, resolve_nmap, run_scan, validate_targets
 from .storage import list_scans, load_scan, load_settings, save_scan, save_settings
 from .workflow import enrich_result
 
@@ -44,7 +46,10 @@ def host_text(host) -> str:
         f"Adresse : {host.ip}  |  {STATUS.get(host.status, host.status)}",
         f"Preuve Nmap : {host.reason or 'non disponible'}",
         f"MAC : {host.mac or 'inconnue'}  |  Fabricant : {host.vendor or 'inconnu'}",
-        f"OS : {host.os or 'indéterminé'}" + (f" · confiance {host.os_accuracy} %" if host.os_accuracy else ""),
+        f"OS : {host.os or 'indéterminé'}" + (f" · empreinte Nmap {host.os_accuracy} %" if host.os_accuracy else ""),
+        f"Source OS : {host.os_source or 'aucun indice exploitable'}",
+        f"Matériel : {host.hardware or 'indéterminé'}",
+        f"Source matériel : {host.hardware_source or 'aucun indice exploitable'}",
         f"Type indicatif : {host.device_type or 'indéterminé'}",
         "",
         "SERVICES / PORTS",
@@ -74,20 +79,31 @@ def host_text(host) -> str:
 
 
 class Application:
-    def __init__(self, root: tk.Tk, demo: bool = False, state_dir: Path | None = None, nmap_path: str | None = None):
+    def __init__(
+        self,
+        root: tk.Tk,
+        demo: bool = False,
+        state_dir: Path | None = None,
+        nmap_path: str | None = None,
+        resume_settings: dict | None = None,
+        resume_result: ScanResult | None = None,
+    ):
         self.root = root
         self.state_dir = state_dir
         self.demo_session = demo
         self.settings = load_settings(state_dir)
+        if resume_settings is not None:
+            self.settings.update(resume_settings)
         if nmap_path:
             self.settings["nmap_path"] = nmap_path
-        root.title(f"HardScanner {__version__} — Explorateur réseau")
+        root.title(f"HardScanner {__version__} — Explorateur réseau" + (" · Administrateur" if is_privileged() else ""))
         root.geometry(f"{min(1440, root.winfo_screenwidth() - 40)}x{min(920, root.winfo_screenheight() - 80)}")
         root.minsize(1120, 680)
         root.configure(bg=BG)
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.cancel = threading.Event()
         self.worker: threading.Thread | None = None
+        self.pending_restart: PendingRestart | None = None
         self.result = ScanResult()
         self.networks: list[Network] = []
         self.closing = False
@@ -112,6 +128,13 @@ class Application:
             self.load_demo()
         else:
             self._load_networks()
+        if resume_result is not None:
+            self.set_result(resume_result)
+        if resume_settings is not None:
+            self.state.set("Session administrateur prête · cliquez sur Lancer l'analyse")
+            self._log(
+                "Réglages et résultats restaurés. Aucun scan automatique. L'historique administrateur est séparé."
+            )
 
     def _style(self):
         style = ttk.Style(self.root)
@@ -175,6 +198,7 @@ class Application:
         ).pack(anchor="w", padx=26, pady=18)
         for title, action in [
             ("Réglages et diagnostic", self.preferences),
+            ("Redémarrer en administrateur", self.restart_as_admin),
             ("Historique des analyses", self.open_history),
             ("Charger la démonstration", self.load_demo),
             ("Ouvrir un rapport JSON / XML", self.import_result),
@@ -269,6 +293,8 @@ class Application:
             ]
         ):
             check = ttk.Checkbutton(options, text=label, variable=var)
+            if i in (1, 2, 3):
+                check.configure(command=partial(self._admin_option_changed, var))
             check.grid(row=0, column=i, sticky="w", padx=(0, 14), pady=4)
             self.option_checks.append(check)
         tuning = ttk.Frame(body)
@@ -283,6 +309,12 @@ class Application:
         ttk.Label(tuning, text="Durée max totale (s) :").pack(side="left", padx=(16, 5))
         self.timeout = tk.StringVar(value="900")
         ttk.Entry(tuning, textvariable=self.timeout, width=6).pack(side="left")
+        self.profile_hint = tk.StringVar(
+            value="L'inventaire recherche aussi les indices Windows SMB/RDP sans droits admin."
+        )
+        ttk.Label(body, textvariable=self.profile_hint, foreground=MUTED, font=("DejaVu Sans", 9), wraplength=950).pack(
+            anchor="w", pady=(0, 8)
+        )
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(3, 12))
         self.start_button = ttk.Button(
@@ -336,6 +368,7 @@ class Application:
             ("ip", "Adresse IP", 124),
             ("hostname", "Nom", 170),
             ("os", "Système estimé", 170),
+            ("hardware", "Matériel estimé", 155),
             ("vendor", "Fabricant", 120),
             ("ports", "Ports ouverts", 160),
         ]
@@ -436,9 +469,7 @@ class Application:
             var.set(value.get(key, False))
         self._profile_changed()
 
-    def _save_preferences(self):
-        if self.demo_session:
-            return
+    def _form_settings(self):
         value = {
             "targets": self.targets.get("1.0", "end").strip(),
             "profile": PROFILES[self.profile.get()],
@@ -455,10 +486,17 @@ class Application:
             ("host_timeout", self.host_timeout),
             ("version_intensity", self.version_intensity),
         ]:
-            with suppress(ValueError):
+            try:
                 value[key] = int(var.get())
+            except ValueError as exc:
+                raise ValueError("Les durées et l'intensité des sondes doivent être des nombres entiers.") from exc
+        return value
+
+    def _save_preferences(self):
+        if self.demo_session:
+            return
         try:
-            save_settings(value, self.state_dir)
+            save_settings(self._form_settings(), self.state_dir)
         except (OSError, ValueError) as exc:
             self._log(f"Préférences non enregistrées : {exc}")
 
@@ -467,6 +505,72 @@ class Application:
         for check in self.option_checks:
             check.configure(state=state)
         self.ports_entry.configure(state=state)
+        self.profile_hint.set(
+            "Découverte : présence uniquement. Choisissez Inventaire pour identifier systèmes et services."
+            if state == "disabled"
+            else "L'inventaire recherche aussi les indices Windows SMB/RDP sans droits admin."
+        )
+
+    def _admin_option_changed(self, selected):
+        if selected.get() and not is_privileged() and not self._busy():
+            self.restart_as_admin()
+
+    def restart_as_admin(self, prefer_sudo=False):
+        if self._busy():
+            messagebox.showinfo(
+                "Opération en cours", "Terminez ou arrêtez l'opération en cours avant de redémarrer.", parent=self.root
+            )
+            return
+        if is_privileged():
+            messagebox.showinfo(
+                "Session administrateur", "Les droits administrateur sont déjà actifs.", parent=self.root
+            )
+            return
+        if not messagebox.askyesno(
+            "Redémarrer en administrateur ?",
+            "La détection OS, l'UDP et les sauts nécessitent les droits administrateur.\n\n"
+            "Redémarrer maintenant en conservant vos réglages et résultats ? "
+            "Le système vous demandera votre mot de passe ; HardScanner ne le récupère pas.\n\n"
+            "Aucun scan ne démarrera automatiquement. L'historique administrateur sera séparé.",
+            parent=self.root,
+        ):
+            return
+        try:
+            settings = self._form_settings()
+            self._save_preferences()
+            self.pending_restart = start_restart(settings, self.result, prefer_sudo=prefer_sudo)
+        except (OSError, ValueError, RuntimeError) as exc:
+            messagebox.showerror("Redémarrage impossible", str(exc), parent=self.root)
+            return
+        self.start_button.configure(state="disabled")
+        self.state.set("Authentification administrateur en cours…")
+        self.root.after(150, self._poll_restart)
+
+    def _poll_restart(self):
+        pending = self.pending_restart
+        if pending is None:
+            return
+        try:
+            status = pending.poll()
+        except (OSError, ValueError, RuntimeError) as exc:
+            pending.error = f"Impossible de vérifier le redémarrage : {exc}. La session actuelle est conservée."
+            status = "failed"
+        if status == "pending":
+            self.root.after(200, self._poll_restart)
+            return
+        error = pending.error
+        try:
+            pending.cleanup()
+        except OSError as exc:
+            self._log(f"Nettoyage des fichiers de reprise incomplet : {exc}")
+        self.pending_restart = None
+        if status == "ready":
+            self.root.destroy()
+            return
+        self.start_button.configure(state="normal")
+        self.state.set("Session standard conservée · redémarrage non effectué")
+        self._log(error)
+        messagebox.showwarning("Session standard conservée", error, parent=self.root)
 
     def preferences(self):
         dialog = tk.Toplevel(self.root)
@@ -501,7 +605,8 @@ class Application:
         ttk.Label(
             frame,
             text="Les sondes plus précises prennent davantage de temps. La détection OS, UDP et les sauts "
-            "nécessitent les droits administrateur ; aucune élévation n'est effectuée automatiquement.",
+            "nécessitent les droits administrateur. Sous Linux, leur sélection propose un redémarrage "
+            "avec authentification système ; les indices SMB/RDP restent disponibles en session standard.",
             wraplength=700,
             foreground=MUTED,
         ).grid(row=5, column=0, columnspan=2, sticky="w", pady=10)
@@ -537,7 +642,12 @@ class Application:
                 if self.diagnostic
                 else "Le diagnostic n'est pas encore disponible. Cliquez sur Actualiser.",
             ),
-        ).grid(row=7, column=0, columnspan=2, sticky="w")
+        ).grid(row=7, column=0, sticky="w")
+        ttk.Button(
+            frame,
+            text="Redémarrer via sudo…",
+            command=lambda: self.restart_as_admin(prefer_sudo=True),
+        ).grid(row=7, column=1, padx=(10, 0))
 
     def open_history(self):
         if self._busy():
@@ -687,10 +797,13 @@ class Application:
 
     def preview(self):
         try:
-            commands = build_commands(self.options())
+            options = self.options()
+            needs_admin = options.os_detection or options.udp or options.traceroute
+            commands = build_commands(options, privileged=True if needs_admin else None)
             self._text_window(
                 "Commandes prévues",
-                "\n\n".join(shlex.join(c) for c in commands)
+                ("Droits administrateur requis pour exécuter ces commandes.\n\n" if needs_admin else "")
+                + "\n\n".join(shlex.join(c) for c in commands)
                 + "\n\nLes chemins XML temporaires sont attribués au lancement. "
                 "Les cibles sont validées avant exécution.",
             )
@@ -698,13 +811,17 @@ class Application:
             messagebox.showerror("Paramètres à vérifier", str(exc), parent=self.root)
 
     def _busy(self):
-        return self.running or (self.worker is not None and self.worker.is_alive())
+        return self.pending_restart is not None or self.running or (self.worker is not None and self.worker.is_alive())
 
     def start_scan(self):
         if self._busy():
             return
         try:
             options = self.options()
+            if (options.os_detection or options.udp or options.traceroute) and not is_privileged():
+                build_commands(options, privileged=True)
+                self.restart_as_admin()
+                return
             build_commands(options)
             if resolve_nmap(options.nmap_path) is None:
                 raise ValueError("Nmap est introuvable. Ouvrez Réglages et diagnostic pour choisir son exécutable.")
@@ -835,6 +952,8 @@ class Application:
         self.set_result(result)
 
     def set_result(self, result, live=False):
+        for host in result.hosts:
+            identify_host(host)
         self.result = result
         confirmed = [h for h in result.hosts if h.status == "up"]
         values = [
@@ -890,7 +1009,7 @@ class Application:
             if query and query not in host_text(host).casefold():
                 continue
             ports = ", ".join(f"{s.port}/{s.protocol}" for s in host.services if s.state == "open")
-            system = host.os or "Indéterminé"
+            system = host.os or ("Non recherché" if self.result.profile == "discovery" else "Indéterminé")
             if host.os_accuracy:
                 system += f" ({host.os_accuracy} %)"
             self.hosts_tree.insert(
@@ -903,6 +1022,7 @@ class Application:
                     host.ip,
                     host.hostname or "—",
                     system,
+                    host.hardware or "—",
                     host.vendor or "—",
                     ports or "—",
                 ),
@@ -964,7 +1084,7 @@ class Application:
                 canvas.create_text(
                     x + 16, top + 20, text=host.ip, anchor="w", fill=INK, font=("DejaVu Sans", 12, "bold"), tags=tag
                 )
-                label = host.hostname or host.device_type or "Équipement à identifier"
+                label = host.hardware or host.hostname or host.device_type or "Équipement à identifier"
                 canvas.create_text(
                     x + 16, top + 44, text=label[:30], anchor="w", fill=MUTED, font=("DejaVu Sans", 9), tags=tag
                 )
@@ -1071,6 +1191,13 @@ class Application:
             messagebox.showerror("Rapport illisible", str(exc), parent=self.root)
 
     def _close(self):
+        if self.pending_restart is not None:
+            messagebox.showinfo(
+                "Authentification en cours",
+                "Terminez ou annulez l'authentification dans la fenêtre système avant de fermer HardScanner.",
+                parent=self.root,
+            )
+            return
         self._save_preferences()
         self.closing = True
         if self._busy():
@@ -1079,7 +1206,10 @@ class Application:
             self.root.destroy()
 
 
-def launch(demo=False, nmap_path=None):
+def launch(demo=False, nmap_path=None, resume_settings=None, resume_result=None, ready_callback=None):
     root = tk.Tk()
-    Application(root, demo=demo, nmap_path=nmap_path)
+    Application(root, demo=demo, nmap_path=nmap_path, resume_settings=resume_settings, resume_result=resume_result)
+    root.update_idletasks()
+    if ready_callback is not None:
+        ready_callback()
     root.mainloop()

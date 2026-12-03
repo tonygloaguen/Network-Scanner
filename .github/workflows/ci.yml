@@ -139,6 +139,7 @@ jobs:
           python -m pytest -v -rs
           tests/test_hardscanner_gui.py
           tests/test_hardscanner_models.py
+          tests/test_hardscanner_identity.py
           tests/test_hardscanner_reporting.py
           tests/test_hardscanner_cli.py
           tests/test_hardscanner_audit.py

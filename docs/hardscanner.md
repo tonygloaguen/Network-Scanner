@@ -1,4 +1,4 @@
-# HardScanner 0.2.0 — guide pratique
+# HardScanner 0.3.0 — guide pratique
 
 HardScanner est une application Python avec interface graphique pour explorer les réseaux IPv4 depuis votre poste. Nmap réalise les sondes ; HardScanner présente les équipements, les services et leurs versions, les systèmes estimés, les contrôles de configuration et une carte logique exportable.
 
@@ -76,8 +76,8 @@ Cette version accepte les **adresses IPv4 et préfixes CIDR**, pas les noms DNS,
 
 | Profil | Travail effectué | Usage |
 |---|---|---|
-| **Découverte** (`discovery`) | Recherche de réponses réseau sans inventaire des ports | Premier aperçu rapide des équipements qui répondent aux sondes de découverte |
-| **Inventaire** (`inventory`) | Découverte puis scan des 1 000 ports TCP les plus courants, avec identification des services et versions à l'intensité standard 7 | Analyse courante |
+| **Découverte** (`discovery`) | Recherche de réponses réseau sans inventaire des ports ni identification du système | Premier aperçu rapide des équipements qui répondent aux sondes de découverte |
+| **Inventaire** (`inventory`) | Découverte puis scan des 1 000 ports TCP les plus courants, identification des services et versions à l'intensité standard 7, indices d'identité SMB/RDP | Analyse courante |
 | **Approfondi** (`thorough`) | Scan des ports sans exiger une réponse à la découverte préalable, avec `-Pn` | Rechercher des appareils ignorés par le ping ; plus lent sur les adresses silencieuses |
 
 Le profil Approfondi conserve les mêmes ports que l'Inventaire. Pour tester tous les ports TCP, saisir `1-65535` dans **Ports TCP**. C'est une analyse beaucoup plus longue, particulièrement sur un sous-réseau entier.
@@ -90,7 +90,7 @@ En mode privilégié, Nmap peut utiliser ARP sur le segment local et des sondes 
 |---|---|---|
 | Ports TCP / `--ports 22,80,443,8000-8100` | Remplace les 1 000 ports TCP courants par la liste indiquée | Non |
 | Tester même sans ping / `--no-ping` | Analyse chaque cible sans la filtrer par découverte préalable | Non |
-| OS / `--os` | Tente l'identification du système avec `-O --osscan-limit` | Oui |
+| OS / `--os` | Ajoute l'empreinte TCP/IP avec `-O`, sans exclure d'avance les hôtes dont les ports répondent peu | Oui |
 | UDP / `--udp` | Ajoute une étape sur une sélection fixe de ports UDP courants | Oui |
 | Sauts / `--traceroute` | Collecte des sauts de routage visibles ; utilise un scan TCP SYN compatible | Oui |
 | Contrôles NSE / `--audit` | Lance les six scripts ciblés décrits ci-dessous | Non dans HardScanner ; visibilité selon les accès permis par la cible |
@@ -99,7 +99,9 @@ En mode privilégié, Nmap peut utiliser ARP sur le segment local et des sondes 
 | Intensité des versions / `--version-intensity 7` | Intensité des sondes Nmap de 0 à 9 ; 7 par défaut | Non |
 | Exécutable Nmap / `--nmap-path CHEMIN` | Choisit le moteur installé, notamment s'il est hors du `PATH` | Non |
 
-Les options privilégiées sont refusées avec un message explicite si les droits nécessaires ne sont pas présents. L'application n'élève jamais ses privilèges automatiquement.
+Sous Linux, cocher une option **admin** propose de **relancer l'application en administrateur**. L'authentification passe par la boîte de dialogue système `pkexec`, ou par `sudo` dans un terminal lorsque `pkexec` est absent : HardScanner ne demande, ne lit et n'enregistre aucun mot de passe. Dans **Réglages et diagnostic**, **Redémarrer via sudo…** permet aussi de choisir explicitement le terminal, notamment si `pkexec` est installé mais ne dispose pas d'agent d'authentification graphique. Le relancement conserve les réglages du formulaire et le résultat affiché. Il ne lance pas d'analyse automatiquement ; cliquer ensuite sur **Lancer l'analyse**.
+
+La fenêtre initiale reste ouverte tant que la nouvelle interface n'est pas prête. Annuler l'authentification conserve donc la session courante. L'historique de la session administrateur est distinct de celui de l'utilisateur ; les nouveaux fichiers et les exports créés dans cette session appartiennent à root. Sous Windows et macOS, lancer l'application avec les droits nécessaires selon les mécanismes du système. La CLI refuse toujours les options privilégiées lorsqu'elle n'a pas les droits requis.
 
 Le scan UDP porte sur : `53,67,68,69,123,137,138,161,162,500,514,520,631,1434,1900,4500,5353,5355,5683,11211`. **Ports TCP** ne modifie pas cette liste. UDP peut être lent ; un résultat `open|filtered` reste ambigu et n'est pas compté comme port ouvert.
 
@@ -107,7 +109,7 @@ Ouvrir **Réglages et diagnostic** pour choisir Nmap, régler l'intensité de re
 
 Le diagnostic affiche le chemin et la version de Nmap, les privilèges et les réseaux locaux. **Actualiser le diagnostic** ne lance aucun scan. Le moteur conserve une limite de 30 secondes par script NSE. Les limites de temps peuvent réduire la couverture : lire le journal et les avertissements avec les résultats.
 
-Sous Linux, préférer une analyse privilégiée en CLI puis ouvrir le JSON dans l'interface normale, plutôt que lancer toute l'interface avec `sudo` :
+Une analyse privilégiée en CLI reste possible, avec ouverture du JSON dans l'interface habituelle :
 
 ```bash
 sudo /usr/bin/python3 -m hardscanner --scan --targets 192.168.1.10 --os --audit --export rapport-admin.json
@@ -126,7 +128,13 @@ Dans l'interface, choisir **Ouvrir un rapport JSON / XML**. Un export créé via
 
 L'option `-Pn` demande à Nmap de supposer les cibles disponibles afin de les tester. HardScanner ne transforme pas cette supposition en équipement confirmé. Les entrées du cache restent également séparées des équipements confirmés.
 
-Le système d'exploitation est une **estimation**. Le pourcentage affiché exprime la correspondance avec une empreinte Nmap, pas une probabilité statistique certaine. Sans conditions favorables, notamment des réponses de ports ouverts et fermés, l'OS peut rester indéterminé.
+Le profil **Découverte** recherche la présence des appareils, pas leur OS : « Non recherché » dans ce profil est normal. Choisir **Inventaire** pour examiner les services et recueillir des indices d'identité. Le système d'exploitation reste une **estimation**, avec une source explicite : empreinte Nmap, système annoncé par SMB ou RDP, ou indices des services. Le pourcentage n'est affiché que pour une véritable correspondance d'empreinte Nmap ; les déductions à partir des services ne reçoivent pas de pourcentage artificiel.
+
+L'inventaire interroge les services d'identité avec `smb-os-discovery`, `rdp-ntlm-info` et `nbstat`, indépendamment de la case **Contrôles NSE**. Lorsque l'étape UDP est activée, elle ajoute également `snmp-info` et `snmp-sysdescr` sur les services concernés. Ces scripts ne nécessitent pas de compte fourni par l'utilisateur. Ils peuvent révéler un nom de machine ou un système lorsque le service autorise cette réponse. Des ports SMB ou RDP ouverts ne suffisent jamais à conclure « Windows » : Samba et xrdp peuvent fonctionner sous Linux. Une version NTLM commune à plusieurs éditions de Windows ne permet pas de choisir arbitrairement entre Windows client et Windows Server.
+
+Cocher **OS (admin)** ajoute la comparaison des empreintes TCP/IP. HardScanner ne limite plus cette tentative aux seuls hôtes ayant déjà répondu sur un port ouvert et un port fermé. Ces conditions restent néanmoins favorables à Nmap : une empreinte peut manquer ou rester ambiguë malgré les droits administrateur. Une déclaration explicite du système par SMB peut remplacer une empreinte de correspondance inférieure à 90 % ; l'empreinte initiale et son pourcentage restent dans les observations. Les indices contradictoires sont conservés dans les détails de l'équipement.
+
+Le **matériel** est distingué du **système**. Un fabricant MAC Raspberry Pi constitue un indice matériel ; un nom `raspberrypi` seul reste une indication probable. Aucun de ces indices ne prouve l'installation de Raspberry Pi OS : l'appareil peut utiliser Debian, Ubuntu ou une autre distribution. Une interface réseau remplacée, une MAC masquée ou un routeur entre les deux machines peut rendre cet indice indisponible. Les rapports conservent séparément l'estimation matérielle et sa source.
 
 Les produits et versions sont ceux que les services exposent. Une bannière peut être masquée ou modifiée, et un éditeur peut avoir rétroporté des correctifs sans changer la version apparente. Une version seule ne démontre donc pas une vulnérabilité.
 
@@ -241,7 +249,11 @@ En CLI, `--nmap-path` permet de préciser un exécutable Nmap hors du `PATH`. Sa
 
 **Des équipements manquent.** Vérifier d'abord le CIDR et la route, puis tester le profil Approfondi sur quelques IP connues. Comparer les résultats depuis le VLAN concerné. Le pare-feu, le Wi-Fi avec isolation clients, les équipements en veille et les services filtrés restent des causes possibles d'absence.
 
-**OS inconnu.** Vérifier les droits pour `--os`. L'empreinte peut rester insuffisante même avec ces droits. Une identité fiable nécessite parfois un inventaire authentifié sur les systèmes eux-mêmes.
+**OS inconnu / Windows absent.** Vérifier d'abord que le profil choisi est **Inventaire** ou **Approfondi**, et que le scan a réellement démarré. Un refus de droits administrateur laisse l'ancien résultat à l'écran. Pour une IP Windows connue, tester les ports `135,139,445,3389` avec le profil Approfondi, puis ajouter **OS (admin)** si nécessaire. Les pare-feu peuvent bloquer les sondes ou les informations SMB/RDP ; aucun de ces ports n'est garanti ouvert. Une identité certaine peut nécessiter un inventaire authentifié sur les systèmes eux-mêmes.
+
+**Raspberry Pi non reconnu.** Examiner séparément le système, le matériel et leurs sources. Une détection Linux n'identifie pas le modèle matériel. Les noms et fabricants MAC sont des indices, particulièrement sur le même segment réseau ; ils peuvent manquer derrière un routeur ou avec une autre interface réseau.
+
+**Relancement administrateur impossible.** Vérifier la présence de `pkexec` et d'un agent d'authentification graphique, ou d'un terminal compatible avec `sudo`. Si `pkexec` est présent mais échoue faute d'agent graphique, utiliser **Réglages et diagnostic → Redémarrer via sudo…**. Une session graphique accessible est nécessaire. Le refus ou l'annulation conserve la fenêtre d'origine ; il reste possible d'utiliser la commande CLI privilégiée décrite plus haut.
 
 **Analyse trop longue.** Réduire les adresses et ports, désactiver UDP et les contrôles dont vous n'avez pas besoin, ou augmenter `--timeout` pour un périmètre précis. Une intensité réduite peut accélérer la recherche des versions au prix d'une identification moins complète. Une limite par équipement évite qu'un hôte monopolise trop longtemps l'analyse, mais peut tronquer son inventaire. L'option sans ping doit réellement tester les IP silencieuses ; elle est donc coûteuse sur les grands réseaux.
 
@@ -264,4 +276,4 @@ Ces contrôles vérifient le fonctionnement logiciel et la lecture progressive d
 
 `network_mapper.py` reste le CLI historique, avec ses propres options et comportements. Les améliorations documentées ici concernent le paquet `hardscanner` ; elles ne signifient pas que tous les problèmes de l'ancien script ont été corrigés. Voir [la revue technique](hardscanner-review.md) pour les différences d'architecture et les défauts constatés dans le code d'origine.
 
-Références : [découverte Nmap](https://nmap.org/book/man-host-discovery.html), [services et versions](https://nmap.org/book/man-version-detection.html), [identification OS](https://nmap.org/book/man-os-detection.html), [documentation des scripts NSE](https://nmap.org/nsedoc/).
+Références : [découverte Nmap](https://nmap.org/book/man-host-discovery.html), [services et versions](https://nmap.org/book/man-version-detection.html), [identification OS](https://nmap.org/book/man-os-detection.html), [SMB et identité](https://nmap.org/nsedoc/scripts/smb-os-discovery.html), [RDP et identité NTLM](https://nmap.org/nsedoc/scripts/rdp-ntlm-info.html), [documentation des scripts NSE](https://nmap.org/nsedoc/).
