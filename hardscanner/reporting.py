@@ -13,6 +13,7 @@ import re
 import shlex
 from pathlib import Path
 
+from . import __version__
 from .identity import correlate_mac_addresses, os_conflict_summary
 from .models import Host, ScanResult, Service
 
@@ -470,6 +471,247 @@ def _html_report(result: ScanResult) -> str:
 
 def export_html(result: ScanResult, path: str | Path) -> None:
     Path(path).write_text(_html_report(result), encoding="utf-8")
+
+
+def _markdown_text(value: object) -> str:
+    """Keep remote text literal in paragraphs, headings and GFM table cells."""
+    text = " / ".join(_INVALID_XML.sub("", str(value)).splitlines()).replace("\t", " ").strip()
+    # HTML entities are safe text, not raw tags. Escaping Markdown punctuation
+    # also prevents remote names from becoming links, images or table columns.
+    text = re.sub(r"([\\`*_{}\[\]()#+!|~:])", r"\\\1", text)
+    # Recommendations can occupy a paragraph on their own. Keep a leading
+    # list marker or separator literal without adding backslashes to all IPs.
+    text = re.sub(r"^([-=])", r"\\\1", text)
+    text = re.sub(r"^(\d{1,9})\.(?=\s|$)", r"\1\\.", text)
+    return html.escape(text, quote=False)
+
+
+def _markdown_code(value: object) -> str:
+    """Preserve multiline evidence without letting its backticks close the block."""
+    text = _INVALID_XML.sub("", str(value)).replace("\r\n", "\n").replace("\r", "\n")
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text}\n{fence}\n"
+
+
+def _markdown_table(headers: list[str], rows: list[list[object]]) -> str:
+    lines = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
+    lines.extend("| " + " | ".join(_markdown_text(value) for value in row) + " |" for row in rows)
+    return "\n".join(lines) + "\n"
+
+
+def _markdown_host(host: Host) -> str:
+    parts = [f"### {_markdown_text(host.ip)}\n"]
+    if host.timed_out:
+        parts.append(
+            "**Inventaire incomplet pour cet équipement.** Le délai Nmap par hôte a été atteint ; "
+            "les services absents peuvent ne pas avoir été examinés.\n"
+        )
+    conflict = os_conflict_summary(host)
+    if conflict:
+        parts.append(
+            f"**{_markdown_text(conflict)}.** Les indices se contredisent ; l’observation initiale et "
+            "son score sont conservés sans résoudre cette contradiction.\n"
+        )
+    facts = [
+        ("Nom", host.hostname),
+        ("Présence", STATUS_LABELS.get(host.status, host.status)),
+        ("Motif Nmap", host.reason),
+        ("Adresse MAC", host.mac),
+        ("Constructeur MAC observé", host.vendor),
+        ("Système estimé", _os_label(host)),
+        *([("Observation OS conservée", _os_observation_label(host))] if conflict else []),
+        ("Source du système", _os_source(host) if host.os else ""),
+        ("Matériel estimé", host.hardware),
+        ("Source du matériel", host.hardware_source),
+        ("Type", host.device_type),
+    ]
+    parts.append(
+        "\n".join(f"- **{label} :** {_markdown_text(value or 'Non observé')}" for label, value in facts) + "\n"
+    )
+    if host.mac_shared_count:
+        parts.append(
+            f"**MAC partagée · {host.mac_shared_count + 1} IP observées.** {_markdown_text(_mac_notice(host))}\n"
+        )
+    parts.append("#### Services observés\n")
+    if host.services:
+        rows: list[list[object]] = [
+            [
+                f"{service.port}/{service.protocol}",
+                service.state,
+                service.name or "—",
+                " ".join(filter(None, [service.product, service.version, service.extra])) or "—",
+                service.tunnel or "—",
+                service.os_type or "—",
+                ", ".join(service.cpes) or "—",
+            ]
+            for service in sorted(host.services, key=lambda service: (service.protocol, service.port))
+        ]
+        parts.append(
+            _markdown_table(["Port", "État", "Service", "Produit / version", "Tunnel", "OS annoncé", "CPE"], rows)
+        )
+    else:
+        parts.append("Aucun service observé. Cela ne démontre pas l’absence de service.\n")
+    if host.evidence:
+        parts.append("#### Observations de présence et d’identité\n")
+        parts.extend(_markdown_code(item) for item in host.evidence)
+    parts.append("#### Points de sécurité\n")
+    if host.findings:
+        for finding in host.findings:
+            parts.append(f"##### {_markdown_text(finding.title)}\n")
+            parts.append(
+                "\n".join(
+                    f"- **{label} :** {_markdown_text(value or 'Non indiqué')}"
+                    for label, value in [
+                        ("Sévérité", SEVERITY_LABELS.get(finding.severity, finding.severity)),
+                        ("Confiance", finding.confidence),
+                        ("Source", finding.source),
+                        ("Port", finding.port),
+                    ]
+                )
+                + "\n"
+            )
+            parts += ["**Preuve :**\n", _markdown_code(finding.evidence or "Non enregistrée")]
+            parts += ["**Action proposée :**\n", _markdown_text(finding.recommendation or "Non indiquée") + "\n"]
+            if finding.cves:
+                parts.append("**Références signalées :** " + _markdown_text(", ".join(finding.cves)) + "\n")
+    else:
+        parts.append(
+            "Aucun point signalé dans ce résultat ; ce n’est pas une certification d’absence de vulnérabilité.\n"
+        )
+    scripts = list(host.scripts.items())
+    scripts.extend(
+        (f"{service.port}/{service.protocol} · {key}", value)
+        for service in host.services
+        for key, value in service.scripts.items()
+    )
+    if scripts:
+        parts.append("#### Sorties des scripts Nmap\n")
+        for name, output in scripts:
+            parts += [f"**{_markdown_text(name)}**\n", _markdown_code(output)]
+    if host.hops:
+        parts += [
+            "#### Sauts de routage observés\n",
+            _markdown_code(json.dumps(host.hops, ensure_ascii=False, indent=2)),
+            "Un traceroute expose certains sauts de niveau 3, pas les commutateurs ni les liens physiques.\n",
+        ]
+    return "\n".join(parts)
+
+
+def _markdown_report(result: ScanResult) -> str:
+    result = _report_result(result)
+    hosts = sorted(result.hosts, key=_ip_sort)
+    confirmed = sum(host.status == "up" for host in hosts)
+    partial = result.partial or result.cancelled or not result.finished_at or any(host.timed_out for host in hosts)
+    parts = [
+        "# HardScanner — rapport réseau\n",
+        "\n".join(
+            f"- **{label} :** {_markdown_text(value)}"
+            for label, value in [
+                ("Version de l’application", __version__),
+                ("Périmètre", ", ".join(result.targets) or "Non indiqué"),
+                ("Profil", result.profile),
+                ("Début (UTC)", result.started_at or "Non enregistré"),
+                ("Fin (UTC)", result.finished_at or "Non terminée"),
+            ]
+        )
+        + "\n",
+    ]
+    if result.profile == "demo":
+        parts.append("**DÉMONSTRATION · DONNÉES FICTIVES.** Aucun scan réseau n’a été exécuté.\n")
+    if partial:
+        parts.append(
+            "**Résultat partiel.** Une interruption, un délai atteint, une étape en erreur ou une fin non "
+            "enregistrée limite la couverture. Les absences et les totaux ne décrivent pas un inventaire complet.\n"
+        )
+    if result.cancelled:
+        parts.append("**Analyse arrêtée avant son terme.**\n")
+    parts += [
+        "## Synthèse\n",
+        _markdown_table(
+            ["Indicateur", "Nombre"],
+            [
+                ["Équipements confirmés", confirmed],
+                ["Présences non confirmées", len(hosts) - confirmed],
+                ["Ports ouverts observés", sum(service.state == "open" for host in hosts for service in host.services)],
+                ["Points à examiner", sum(len(host.findings) for host in hosts)],
+            ],
+        ),
+    ]
+    if result.warnings:
+        parts += [
+            "## Observations de couverture\n",
+            "\n".join(f"- {_markdown_text(item)}" for item in result.warnings) + "\n",
+        ]
+    if result.networks:
+        parts += [
+            "## Réseaux connus\n",
+            _markdown_table(
+                ["Préfixe", "Interface", "Passerelle", "Source"],
+                [[network.cidr, network.interface, network.gateway, network.source] for network in result.networks],
+            ),
+            "Ces informations décrivent des préfixes et routes observés, pas le câblage physique.\n",
+        ]
+    parts.append("## Inventaire\n")
+    if hosts:
+        parts.append(
+            _markdown_table(
+                [
+                    "Adresse IP",
+                    "Nom",
+                    "Présence",
+                    "Système estimé",
+                    "Matériel estimé",
+                    "Ports ouverts",
+                    "Points à examiner",
+                ],
+                [
+                    [
+                        host.ip,
+                        host.hostname or "—",
+                        STATUS_LABELS.get(host.status, host.status),
+                        _os_label(host),
+                        host.hardware or "Non identifié",
+                        ", ".join(
+                            f"{service.port}/{service.protocol}" for service in host.services if service.state == "open"
+                        )
+                        or "—",
+                        len(host.findings),
+                    ]
+                    for host in hosts
+                ],
+            )
+        )
+        parts.append("## Détails et preuves\n")
+        parts.extend(_markdown_host(host) for host in hosts)
+    else:
+        parts.append("Aucun équipement observé dans ce résultat.\n")
+    parts += [
+        "## Portée de l’analyse\n",
+        "- Les équipements silencieux, éteints, isolés ou bloqués par un pare-feu peuvent rester invisibles.\n"
+        "- Le mode sans découverte préalable (-Pn) suppose la disponibilité d’une cible ; ce n’est pas une preuve "
+        "de présence. Un cache voisin ne confirme pas une présence actuelle.\n"
+        "- Seul l’état `open` est compté comme ouvert ; `filtered` et `open|filtered` ne le sont pas.\n"
+        "- Les versions sont celles exposées par les services. Une bannière ou une version ne prouve pas une "
+        "vulnérabilité ; des correctifs peuvent être rétroportés.\n"
+        "- Un pourcentage OS est une correspondance d’empreinte Nmap, pas une probabilité ni une garantie de "
+        "version exacte. Les indices contradictoires restent à vérifier.\n"
+        "- Le matériel et le système sont distincts : identifier un Raspberry Pi ne révèle pas sa distribution. "
+        "Un constructeur MAC peut désigner un intermédiaire ; une MAC partagée ne prouve ni un lien physique "
+        "ni un conflit d’IP. Les noms d’hôtes sont des indices déclaratifs.\n"
+        "- Les contrôles portent sur un périmètre limité. L’absence de résultat ne signifie pas l’absence "
+        "de vulnérabilité. Les références CVE signalées restent à confirmer.\n"
+        "- Un réseau adjacent nécessite une route et l’autorisation des sondes. ARP ne traverse pas les routeurs.\n",
+    ]
+    if result.commands:
+        parts.append("## Commandes exécutées\n")
+        parts.extend(_markdown_code(shlex.join(command)) for command in result.commands)
+    return "\n".join(parts)
+
+
+def export_markdown(result: ScanResult, path: str | Path) -> None:
+    """Write a standalone UTF-8 report without modifying the displayed observations."""
+    Path(path).write_text(_markdown_report(result), encoding="utf-8")
 
 
 def export_svg(result: ScanResult, path: str | Path) -> None:

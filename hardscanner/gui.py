@@ -20,7 +20,7 @@ from .elevation import PendingRestart, start_restart
 from .identity import identify_hosts, os_conflict_summary
 from .importing import import_nmap_xml
 from .models import Host, Network, ScanOptions, ScanResult
-from .reporting import export_csv, export_html, export_json, export_svg
+from .reporting import export_csv, export_html, export_json, export_markdown, export_svg
 from .scanner import build_commands, is_privileged, resolve_nmap, run_scan, validate_targets
 from .storage import list_scans, load_scan, load_settings, save_scan, save_settings
 from .workflow import enrich_result
@@ -227,6 +227,7 @@ class Application:
             ("Charger la démonstration", self.load_demo),
             ("Ouvrir un rapport JSON / XML", self.import_result),
             ("Exporter un rapport HTML", lambda: self.export("html")),
+            ("Exporter un rapport Markdown", lambda: self.export("md")),
             ("Exporter la carte SVG", lambda: self.export("svg")),
             ("Exporter JSON / CSV", self.export_data),
         ]:
@@ -1192,13 +1193,18 @@ class Application:
             parent=self.root,
             defaultextension="." + kind,
             initialfile="hardscanner-demo." + kind if self.result.profile == "demo" else "hardscanner." + kind,
-            filetypes=[(kind.upper(), "*." + kind)],
+            filetypes=[("Markdown" if kind == "md" else kind.upper(), "*." + kind)],
         )
         if path:
             try:
-                {"html": export_html, "svg": export_svg, "json": export_json, "csv": export_csv}[kind](
-                    self.result, path
-                )
+                exporters = {
+                    "html": export_html,
+                    "svg": export_svg,
+                    "json": export_json,
+                    "csv": export_csv,
+                    "md": export_markdown,
+                }
+                exporters[kind](self.result, path)
                 self._log("Export enregistré : " + path)
                 messagebox.showinfo("Export terminé", path, parent=self.root)
             except (OSError, ValueError) as exc:

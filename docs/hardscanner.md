@@ -1,4 +1,4 @@
-# HardScanner 1.0.0 — guide pratique
+# HardScanner 1.1.0 — guide pratique
 
 HardScanner est une application Python avec interface graphique pour explorer les réseaux IPv4 depuis votre poste. Nmap réalise les sondes ; HardScanner présente les équipements, les services et leurs versions, les systèmes estimés, les contrôles de configuration et une carte logique exportable.
 
@@ -58,7 +58,7 @@ Charger la démonstration ne remplace jamais les cibles déjà saisies. Une sess
 3. Cliquer sur **Voir la commande** pour examiner les options Nmap, puis sur **Lancer l'analyse**.
 4. Explorer les onglets **Équipements**, **Carte des réseaux**, **Contrôles** et **Journal & limites**.
 5. Double-cliquer sur un équipement pour lire ses ports, versions, CPE, résultats NSE et preuves de présence.
-6. Exporter le rapport HTML, la carte SVG ou les données JSON/CSV depuis la barre latérale.
+6. Exporter le rapport HTML ou Markdown, la carte SVG ou les données JSON/CSV depuis la barre latérale.
 
 Les équipements apparaissent au fur et à mesure que Nmap produit leurs fiches XML complètes. Ce n'est pas un affichage de chaque port en temps réel : un appareil encore en cours d'identification peut apparaître plus tard. Les compteurs restent **provisoires pendant l'analyse** ; ils ne décrivent pas encore tous les appareils du réseau. Cliquer sur un en-tête du tableau pour trier les lignes ; sélectionner une ligne puis appuyer sur **Ctrl+C** pour copier son adresse IP. La recherche filtre les équipements affichés.
 
@@ -182,9 +182,26 @@ L'absence de point signalé signifie uniquement qu'aucune règle disponible n'a 
 | Format | Contenu et utilisation |
 |---|---|
 | HTML | Rapport autonome : résumé, carte, inventaire, détails, preuves, contrôles et commandes ; lisible hors ligne |
+| Markdown (`.md`, `.markdown`) | Rapport texte : inventaire, services et versions, constats, preuves, confiance, recommandations et limites ; à joindre à un ticket ou à un dossier technique |
 | SVG | Carte nette et redimensionnable, facile à intégrer à un document |
 | JSON | Résultat structuré complet, réouvrable dans HardScanner |
 | CSV | Inventaire par équipement/service, séparateur `;`, UTF-8 avec BOM pour les tableurs |
+
+### Export Markdown (version 1.1)
+
+Dans la barre latérale, cliquer sur **Exporter un rapport Markdown**, puis choisir où enregistrer le fichier `.md`. L'export utilise les résultats affichés, y compris une analyse rouverte depuis l'historique ou un rapport importé ; il ne lance aucun scan.
+
+Le document conserve les états des ports et les présences non confirmées, les sources d'identification, les contradictions OS, les MAC partagées et les avertissements de couverture. Les constats gardent leur sévérité, leur niveau de confiance, leurs preuves et leurs recommandations. Une analyse interrompue, incomplète ou encore en cours reste signalée comme partielle. Les données de démonstration sont identifiées comme fictives.
+
+Les textes reçus du réseau sont échappés et les preuves multilignes sont présentées comme du code, pour éviter qu'une bannière ne devienne du contenu Markdown actif. Le fichier se lit directement dans un éditeur texte ou un lecteur Markdown compatible avec les tableaux GitHub. Utiliser l'export HTML ou SVG pour la carte graphique, et le JSON pour rouvrir le résultat dans HardScanner : le Markdown est un format de rapport, pas un format d'import.
+
+```bash
+# Tester le format sans Nmap ni interface graphique
+python -m hardscanner --demo --export rapport-demo.md
+
+# Réutiliser un rapport JSON existant, sans sonde réseau
+python -m hardscanner --import-json rapport.json --export rapport.md
+```
 
 La carte regroupe les équipements par préfixe connu. Elle représente une **appartenance logique**, pas les câbles, les ports de switch ou l'association à une borne Wi-Fi. Les sauts traceroute restent des observations de routage et ne prouvent pas ces liens physiques. Sans masque connu, un équipement est regroupé sous « Réseau indéterminé ».
 
@@ -241,7 +258,7 @@ python -m hardscanner --import-json rapport.json --export rapport.html
 python -m hardscanner --help
 ```
 
-Remplacer `python` par `python3` ou par le chemin du Python choisi si nécessaire. L'extension d'export détermine le format : `.html`, `.svg`, `.json` ou `.csv`.
+Remplacer `python` par `python3` ou par le chemin du Python choisi si nécessaire. L'extension d'export détermine le format : `.html`, `.svg`, `.json`, `.csv`, `.md` ou `.markdown` (Markdown).
 
 En CLI, `--nmap-path` permet de préciser un exécutable Nmap hors du `PATH`. Sans `--export`, une commande `--scan` écrit le résultat JSON sur la sortie standard et le journal sur la sortie d'erreur. `Ctrl+C` demande un arrêt du processus Nmap.
 
