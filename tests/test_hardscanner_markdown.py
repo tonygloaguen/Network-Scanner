@@ -142,7 +142,7 @@ class MarkdownReportingTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"(?<!\\)\|", rows[-1])), 8)
 
     def test_backticks_in_evidence_scripts_and_commands_cannot_close_their_code_blocks(self):
-        proof = 'First line\r\n```\r\n<script>alert(1)</script>\r\n``````\r\n![image](https://evil)'
+        proof = "First line\r\n```\r\n<script>alert(1)</script>\r\n``````\r\n![image](https://evil)"
         result = ScanResult(
             hosts=[
                 Host(
