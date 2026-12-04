@@ -1,4 +1,4 @@
-# HardScanner 0.3.1 — guide pratique
+# HardScanner 1.0.0 — guide pratique
 
 HardScanner est une application Python avec interface graphique pour explorer les réseaux IPv4 depuis votre poste. Nmap réalise les sondes ; HardScanner présente les équipements, les services et leurs versions, les systèmes estimés, les contrôles de configuration et une carte logique exportable.
 

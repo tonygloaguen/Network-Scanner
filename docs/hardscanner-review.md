@@ -1,4 +1,4 @@
-# Revue technique — Network Mapper vers HardScanner 0.3.1
+# Revue technique — Network Mapper vers HardScanner 1.0.0
 
 Cette note distingue le code historique `network_mapper.py` du nouveau paquet `hardscanner`. L'ancien CLI est conservé. Les constats ci-dessous décrivent sa version examinée, pas des corrections appliquées rétroactivement à toutes ses fonctions.
 
@@ -76,7 +76,7 @@ Une contradiction entre familles d'OS est signalée dans la synthèse plutôt qu
 
 ## Portée et suites possibles
 
-La version 0.3.1 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
+La version 1.0.0 est un outil IPv4 de découverte, d'inventaire et de contrôle de configuration, avec un test ciblé MS17-010 dans sa liste NSE. Elle n'assure pas une détection exhaustive, une topologie physique ni un audit complet des vulnérabilités. Il n'y a pas de corrélation automatique avec une base CVE ni d'inventaire authentifié.
 
 Les extensions utiles seraient l'import de baux DHCP et de tables ARP des routeurs, puis SNMP/LLDP pour les liens physiques, l'historique comparatif des scans, IPv6 et une corrélation CVE fondée sur des identifiants fiables et des avis éditeur. Chacune doit conserver la provenance et le niveau de confiance des informations.
 
