@@ -97,12 +97,14 @@ class GuiTests(unittest.TestCase):
             self.assertIs(self.app.result, before)
 
     def test_markdown_export_button_saves_current_result(self):
-        widgets = [self.root]
-        buttons = []
+        import tkinter as tk
+
+        widgets: list[tk.Misc] = [self.root]
+        buttons: list[tk.Button] = []
         while widgets:
             widget = widgets.pop()
             widgets.extend(widget.winfo_children())
-            if widget.winfo_class() == "Button" and widget.cget("text") == "Exporter un rapport Markdown":
+            if isinstance(widget, tk.Button) and widget.cget("text") == "Exporter un rapport Markdown":
                 buttons.append(widget)
         self.assertEqual(len(buttons), 1)
         path = Path(self.temp.name) / "report.md"
