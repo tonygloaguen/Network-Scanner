@@ -1,3 +1,21 @@
+> **HardScanner 1.0.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
+>
+> Les options OS/UDP/sauts proposent désormais un redémarrage administrateur sous Linux, avec authentification système et conservation des réglages et résultats affichés. L'inventaire croise les empreintes Nmap et les indices SMB/RDP ; le matériel Raspberry Pi est distingué du système installé, avec les sources d'identification. Le profil Découverte recherche uniquement la présence des équipements.
+>
+> Les MAC observées sur plusieurs IP sont signalées : leur constructeur ne permet pas d'identifier tous les appareils derrière un répéteur ou un proxy. Les résultats restent distincts par IP. L'avancement précise l'étape TCP/UDP, le temps écoulé et la limite globale ; les résultats en cours sont provisoires.
+>
+> Les indices OS contradictoires apparaissent directement dans le tableau et les rapports, même si une empreinte Nmap atteint 100 %. Une réponse NetBIOS compatible Windows ne certifie pas l'OS hôte ; les équipements d'impression HP peuvent être reconnus en croisant leur description SNMP et un service d'impression.
+>
+> Vérifier : `python3 install-hardscanner.py --check`. Préparer l'environnement sans téléchargement ni pip : `python3 install-hardscanner.py` ; utiliser `python` sous Windows. Python ≥ 3.10 avec Tkinter est nécessaire à l'installation graphique ; Nmap est requis pour scanner.
+>
+> Démarrer : `./launch-hardscanner.sh` (Linux/macOS) ou `launch-hardscanner.bat` (Windows). Sous Linux, l'installateur crée aussi `HardScanner.desktop` dans le projet ; `--desktop` ajoute le raccourci au menu utilisateur.
+>
+> Explorer sans scanner : `./launch-hardscanner.sh --demo`. Produire un aperçu sans interface graphique ni Tkinter : `./launch-hardscanner.sh --demo --export examples/demo.html`. La démonstration ne remplace pas vos cibles et n'entre pas dans l'historique automatique.
+>
+> [Guide HardScanner](docs/hardscanner.md) · [Carte de démonstration](examples/hardscanner-demo.svg) · [Architecture et analyse initiale](docs/hardscanner-review.md)
+>
+> Bibliothèque standard Python uniquement. IPv4 ; carte logique ; couverture dépendante des réponses et du filtrage. Les données de démonstration sont fictives.
+
 # Network Mapper
 
 `network_mapper.py` est un petit outil Python de cartographie réseau local basé sur Nmap. Il détecte des sous-réseaux locaux, lance une découverte d'hôtes, scanne des services ouverts sans mode agressif par défaut, extrait les informations utiles depuis les XML Nmap et génère des rapports exploitables.
@@ -353,3 +371,4 @@ Dependabot est configuré pour les GitHub Actions et les dépendances pip.
 ## Sécurité et gestion des secrets
 
 Ne stocke jamais de secrets, tokens, identifiants, mots de passe ou exports sensibles dans le dépôt. Les exemples utilisent uniquement des adresses privées documentaires. Les logs générés peuvent contenir des noms d'hôtes, IP, MAC et bannières de services : traite-les comme des données internes et ne les publie pas sans revue.
+
