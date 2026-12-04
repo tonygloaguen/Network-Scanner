@@ -96,6 +96,45 @@ class GuiTests(unittest.TestCase):
             error.assert_called_once()
             self.assertIs(self.app.result, before)
 
+    def test_markdown_export_button_saves_current_result(self):
+        import tkinter as tk
+
+        widgets: list[tk.Misc] = [self.root]
+        buttons: list[tk.Button] = []
+        while widgets:
+            widget = widgets.pop()
+            widgets.extend(widget.winfo_children())
+            if isinstance(widget, tk.Button) and widget.cget("text") == "Exporter un rapport Markdown":
+                buttons.append(widget)
+        self.assertEqual(len(buttons), 1)
+        path = Path(self.temp.name) / "report.md"
+        before = self.app.result.to_dict()
+        with (
+            patch("hardscanner.gui.filedialog.asksaveasfilename", return_value=str(path)) as save,
+            patch("hardscanner.gui.messagebox.showinfo") as info,
+            patch("hardscanner.gui.run_scan") as scan,
+        ):
+            buttons[0].invoke()
+        self.assertEqual(save.call_args.kwargs["defaultextension"], ".md")
+        self.assertEqual(save.call_args.kwargs["initialfile"], "hardscanner-demo.md")
+        self.assertEqual(save.call_args.kwargs["filetypes"], [("Markdown", "*.md")])
+        self.assertIn(self.app.result.hosts[0].ip, path.read_text(encoding="utf-8"))
+        self.assertEqual(self.app.result.to_dict(), before)
+        info.assert_called_once()
+        scan.assert_not_called()
+
+    def test_cancelling_markdown_save_preserves_current_result(self):
+        before = self.app.result.to_dict()
+        with (
+            patch("hardscanner.gui.filedialog.asksaveasfilename", return_value=""),
+            patch("hardscanner.gui.export_markdown") as export,
+            patch("hardscanner.gui.messagebox.showinfo") as info,
+        ):
+            self.app.export("md")
+        export.assert_not_called()
+        info.assert_not_called()
+        self.assertEqual(self.app.result.to_dict(), before)
+
     def test_sort_copy_and_discovery_options(self):
         self.app._sort_hosts("ip")
         first = self.app.hosts_tree.get_children()[0]

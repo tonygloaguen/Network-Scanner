@@ -11,16 +11,23 @@ from . import __version__
 from .demo import demo_result
 from .discovery import detect_environment, detect_networks
 from .models import ScanOptions, ScanResult
-from .reporting import export_csv, export_html, export_json, export_svg
+from .reporting import export_csv, export_html, export_json, export_markdown, export_svg
 from .scanner import run_scan
 from .workflow import enrich_result
 
 
 def write_export(result, filename):
-    exporters = {".html": export_html, ".svg": export_svg, ".json": export_json, ".csv": export_csv}
+    exporters = {
+        ".html": export_html,
+        ".svg": export_svg,
+        ".json": export_json,
+        ".csv": export_csv,
+        ".md": export_markdown,
+        ".markdown": export_markdown,
+    }
     path = Path(filename)
     if path.suffix.lower() not in exporters:
-        raise ValueError("L'export doit se terminer par .html, .svg, .json ou .csv.")
+        raise ValueError("L'export doit se terminer par .html, .svg, .json, .csv, .md ou .markdown.")
     exporters[path.suffix.lower()](result, path)
 
 
@@ -45,7 +52,7 @@ def main(argv=None):
     parser.add_argument("--host-timeout", type=int, default=0, help="Limite par équipement en secondes (0 = aucune)")
     parser.add_argument("--version-intensity", type=int, default=7, help="Précision des sondes de versions, de 0 à 9")
     parser.add_argument("--nmap-path", default="nmap", help="Chemin de l'exécutable Nmap")
-    parser.add_argument("--export", metavar="PATH", help="Rapport HTML, SVG, JSON ou CSV")
+    parser.add_argument("--export", metavar="PATH", help="Rapport HTML, SVG, JSON, CSV ou Markdown (.md / .markdown)")
     args = parser.parse_args(argv)
     if args.export and not (args.demo or args.scan or args.import_json):
         parser.error("--export nécessite --demo, --scan ou --import-json.")

@@ -142,6 +142,7 @@ jobs:
           tests/test_hardscanner_identity.py
           tests/test_hardscanner_shared_mac.py
           tests/test_hardscanner_reporting.py
+          tests/test_hardscanner_markdown.py
           tests/test_hardscanner_cli.py
           tests/test_hardscanner_audit.py
           tests/test_hardscanner_discovery.py
