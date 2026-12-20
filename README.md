@@ -1,3 +1,13 @@
+### Diagnostic réseau Linux
+
+Depuis le dossier extrait, lancez `bash install-diagnostic.sh` (Ubuntu 22.04+ ou Debian 12+ avec bureau). Le script installe les paquets système manquants via APT avec sudo puis ouvre HardScanner sans élévation. Pour vérifier uniquement, ajoutez `--check`. Le lanceur habituel reste disponible. Nmap est utile aux fonctions de cartographie et ne sert pas au diagnostic. Pour ouvrir uniquement le diagnostic, utilisez `python3 hardscanner/diagnostic.py`.
+
+Dans **Diagnostic**, saisissez une IPv4 ou un nom facultatif. Le ping de la passerelle reste distinct des quatre essais vers la cible. Une IPv4 directe ne nécessite aucune résolution. Pour un nom, la première IPv4 résolue est testée. La route et, sur le lien local, le cache ARP complètent le résultat. « Sans réponse » ne prouve pas une absence du réseau. Cliquez sur chaque ligne pour consulter le résultat et les conseils. « Info » indique une collecte brute, sans verdict. Les droits limités, un système sans resolvectl, Docker absent ou un réseau IPv6 seul peuvent laisser certains contrôles indisponibles. Le rapport TXT contient des informations sensibles, dont les journaux et les adresses. Vérifiez-le avant partage.
+
+Pour un avis facultatif, démarrez Ollama sur 127.0.0.1:11434 et choisissez un modèle déjà installé (nom exact de `ollama list`, vide pour Qwen). Utilisez un serveur Ollama configuré en mode local uniquement. Le bouton transmet les intitulés et états, sans sorties brutes. Aucun téléchargement de modèle ni exécution des suggestions. Les modèles identifiés comme distants sont exclus.
+
+Tests Linux avec affichage virtuel : `xvfb-run -a python3 -m unittest discover -s tests -p test_hardscanner_diagnostic.py`.
+
 > **HardScanner 1.1.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
 >
 > **Nouveau : export Markdown** depuis **Exporter un rapport Markdown** dans l'interface, ou avec `./launch-hardscanner.sh --demo --export rapport.md`. Le rapport conserve l'inventaire, les versions observées, les preuves, les niveaux de confiance, les recommandations et les limites de l'analyse. Un JSON existant peut être converti sans nouveau scan : `python -m hardscanner --import-json rapport.json --export rapport.md`.
