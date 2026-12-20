@@ -6,7 +6,7 @@ Dans **Diagnostic**, saisissez éventuellement un nom interne puis lancez les co
 
 Pour un avis facultatif, démarrez Ollama sur 127.0.0.1:11434 et choisissez un modèle déjà installé (nom exact de `ollama list`, vide pour Qwen). Utilisez un serveur Ollama configuré en mode local uniquement. Le bouton transmet les intitulés et états, sans sorties brutes. Aucun téléchargement de modèle ni exécution des suggestions. Les modèles identifiés comme distants sont exclus.
 
-Tests Linux avec affichage virtuel : `xvfb-run -a python3 -m unittest discover -s tests -p test_diagnostic.py`.
+Tests Linux avec affichage virtuel : `xvfb-run -a python3 -m unittest discover -s tests -p test_hardscanner_diagnostic.py`.
 
 > **HardScanner 1.1.0** — interface graphique Python en français, découverte multi-réseaux, services et versions Nmap, estimation des OS, contrôles de configuration et carte SVG. Les résultats s'affichent progressivement ; les réglages et les 30 dernières analyses sont conservés localement. Le CLI historique ci-dessous reste disponible.
 >

@@ -7,9 +7,11 @@ from hardscanner import diagnostic as d
 
 
 def fake(*cmd):
-    return {"ip": (0, "default via 192.0.2.1 dev eth0" if "-4" in cmd else "eth0 UP 192.0.2.2/24"),
-            "ping": (0, "50% packet loss"),
-            "nft": (1, "permission denied")}.get(cmd[0], (0, "data"))
+    return {
+        "ip": (0, "default via 192.0.2.1 dev eth0" if "-4" in cmd else "eth0 UP 192.0.2.2/24"),
+        "ping": (0, "50% packet loss"),
+        "nft": (1, "permission denied"),
+    }.get(cmd[0], (0, "data"))
 
 
 class TestDiagnostic(unittest.TestCase):
@@ -53,6 +55,6 @@ class TestDiagnostic(unittest.TestCase):
             end = time.monotonic() + 3
             while tab.start.instate(["disabled"]) and time.monotonic() < end:
                 root.update()
-                time.sleep(.01)
+                time.sleep(0.01)
             self.assertEqual(len(tab.rows), 8)
             self.assertFalse(tab.save.instate(["disabled"]))
