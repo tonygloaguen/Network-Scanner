@@ -42,7 +42,25 @@ def gateway(routes):
     return None
 
 
+def valid_target(value):
+    if not value:
+        return True
+    if re.fullmatch(r"[0-9.]+", value):
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError:
+            return False
+        return True
+    return len(value) <= 253 and all(
+        re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+        for label in value.removesuffix(".").split(".")
+    )
+
+
 def checks(domain="", runner=run):
+    if not valid_target(domain):
+        raise ValueError("Adresse IPv4 ou nom invalide")
+
     def check(title, cmd, advice, empty=False, optional=False):
         code, raw = runner(*cmd)
         status = "Info"
@@ -50,8 +68,8 @@ def checks(domain="", runner=run):
             status = "Indisponible" if optional or code < 0 else "À vérifier"
         elif not raw and empty:
             status = "À vérifier"
-        elif title == "Latence":
-            status = "OK" if re.search(r"\b0% packet loss", raw) else "À vérifier"
+        elif title.startswith("Ping "):
+            status = "OK" if re.search(r"(?<![\d.])0% packet loss", raw) else "À vérifier"
         elif title == "Résolution":
             status = "OK"
         elif (
@@ -77,12 +95,12 @@ def checks(domain="", runner=run):
     gw = gateway(route[3])
     if gw:
         yield check(
-            "Latence",
+            "Ping passerelle",
             ["ping", "-n", "-c", "4", "-W", "1", gw],
             "Examiner les pertes et les temps aller-retour. Un filtrage ICMP peut empêcher la réponse.",
         )
     else:
-        yield "Latence", "Ignoré", "—", "Aucune passerelle IPv4 explicite.", "Vérifier la route active."
+        yield "Ping passerelle", "Ignoré", "—", "Aucune passerelle IPv4 explicite.", "Vérifier la route active."
     yield check(
         "DNS",
         ["resolvectl", "status"],
@@ -90,12 +108,55 @@ def checks(domain="", runner=run):
         optional=True,
     )
     if domain:
-        yield check(
-            "Résolution",
-            ["getent", "ahosts", domain],
-            "La résolution système inclut /etc/hosts. Vérifier le nom et les DNS du VPN.",
-            True,
-        )
+        target = ""
+        if re.fullmatch(r"[0-9.]+", domain):
+            target = domain
+            yield "Résolution", "Sans objet", "—", target, "Adresse IPv4 fournie directement."
+        else:
+            result = check(
+                "Résolution",
+                ["getent", "ahostsv4", domain],
+                "La première IPv4 est retenue. La résolution seule ne confirme pas la disponibilité.",
+                True,
+            )
+            if result[1] == "OK":
+                try:
+                    target = str(ipaddress.IPv4Address(result[3].split()[0]))
+                except (ValueError, IndexError):
+                    result = (result[0], "À vérifier", *result[2:])
+            yield result
+        if not target:
+            yield "Ping cible", "Ignoré", "—", domain, "Aucune IPv4 résolue. Vérifier le nom et le DNS."
+        elif ipaddress.IPv4Address(target).is_multicast or target in {"0.0.0.0", "255.255.255.255"}:
+            yield "Ping cible", "À vérifier", "—", target, "Choisir une adresse individuelle."
+        else:
+            path = check(
+                "Route cible",
+                ["ip", "-4", "route", "get", target],
+                "Une route indique le chemin choisi, sans garantir la présence de la cible.",
+                True,
+            )
+            yield path
+            ping = check(
+                "Ping cible",
+                ["ping", "-n", "-c", "4", "-W", "1", target],
+                "Examiner les pertes. Sans réponse, la présence reste incertaine. ICMP peut être filtré.",
+            )
+            if ping[1] == "À vérifier" and "100% packet loss" in ping[3]:
+                ping = (ping[0], "Sans réponse", *ping[2:])
+            yield ping
+            words = path[3].split()
+            if path[1] == "Info" and "via" not in words and words[0] == target and "dev" in words:
+                dev = words[words.index("dev") + 1 :][:1]
+                if dev:
+                    arp = check(
+                        "ARP cible",
+                        ["ip", "-4", "neigh", "show", "to", target, "dev", dev[0]],
+                        "Cache local uniquement. FAILED ou INCOMPLETE indique une résolution ARP non aboutie.",
+                    )
+                    if re.search(r"\b(FAILED|INCOMPLETE)\b", arp[3]):
+                        arp = (arp[0], "À vérifier", *arp[2:])
+                    yield arp
     yield check(
         "Écoutes",
         ["ss", "-lntup"],
@@ -183,7 +244,7 @@ class Diagnostic(ttk.Frame):
         self.state_text = tk.StringVar(self, "Prêt • Lecture seule • Aucun envoi automatique à l’IA")
         top = ttk.Frame(self)
         top.pack(fill="x")
-        ttk.Label(top, text="Nom DNS facultatif").pack(side="left")
+        ttk.Label(top, text="Cible IPv4 ou DNS (facultatif)").pack(side="left")
         self.domain = ttk.Entry(top, width=23)
         self.domain.pack(side="left", padx=6)
         self.start = ttk.Button(top, text="Lancer le diagnostic", command=self.scan)
@@ -201,8 +262,9 @@ class Diagnostic(ttk.Frame):
         self.table = ttk.Treeview(self, columns=("name", "state"), show="headings", selectmode="browse", height=10)
         for key, title in (("name", "Contrôle"), ("state", "Résultat")):
             self.table.heading(key, text=title)
-            self.table.column(key, width=114, stretch=False)
+            self.table.column(key, width=140, stretch=False)
         self.table.tag_configure("À vérifier", foreground="#b74a08")
+        self.table.tag_configure("Sans réponse", foreground="#b74a08")
         self.table.tag_configure("OK", foreground="#08776d")
         self.table.pack(side="left", fill="y")
         self.table.bind("<<TreeviewSelect>>", self.show)
@@ -212,7 +274,7 @@ class Diagnostic(ttk.Frame):
         self.detail.pack(fill="both", expand=True, padx=(8, 0))
         self.write(
             "Sélectionnez une ligne pour voir la commande, le résultat et la piste de diagnostic.\n\n"
-            "Quatre pings vers la passerelle IPv4. La résolution du nom facultatif utilise votre système. "
+            "Quatre pings vers la passerelle et, si renseignée, vers la cible IPv4. "
             "L’export contient des données réseau sensibles. L’IA reçoit uniquement les intitulés et statuts."
         )
 
@@ -229,8 +291,8 @@ class Diagnostic(ttk.Frame):
 
     def scan(self):
         domain = self.domain.get().strip()
-        if domain and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", domain):
-            return messagebox.showerror("DNS", "Nom d’hôte invalide.", parent=self)
+        if not valid_target(domain):
+            return messagebox.showerror("Cible", "Adresse IPv4 ou nom invalide.", parent=self)
         self.table.delete(*self.table.get_children())
         self.rows.clear()
         self.date = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -271,7 +333,7 @@ class Diagnostic(ttk.Frame):
                 if self.rows:
                     self.save.configure(state="normal")
                     self.ai.configure(state="normal")
-                count = sum(r[1] == "À vérifier" for r in self.rows)
+                count = sum(r[1] in {"À vérifier", "Sans réponse", "Indisponible"} for r in self.rows)
                 self.state_text.set(f"{self.date}   •   {count} à vérifier   •   Info = données brutes à examiner")
                 return
             if isinstance(item, str):
@@ -280,7 +342,7 @@ class Diagnostic(ttk.Frame):
             idx = str(len(self.rows))
             self.rows.append(item)
             self.table.insert("", "end", iid=idx, values=item[:2], tags=(item[1],))
-            if idx == "0" or item[0] == "Ollama":
+            if idx == "0" or item[0] in {"Ollama", "Ping cible"}:
                 self.table.selection_set(idx)
                 self.table.see(idx)
         self.after(80, self.poll)
