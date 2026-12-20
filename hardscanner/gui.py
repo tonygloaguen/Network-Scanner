@@ -4,6 +4,7 @@ import ipaddress
 import json
 import queue
 import shlex
+import sys
 import threading
 import time
 import tkinter as tk
@@ -442,6 +443,10 @@ class Application:
         self.findings_tree.bind("<Double-1>", self.show_finding)
         logs = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(logs, text="Journal & limites")
+        if sys.platform.startswith("linux"):
+            from .diagnostic import Diagnostic
+
+            self.tabs.add(Diagnostic(self.tabs), text="Diagnostic")
         self.logs = tk.Text(
             logs, bg="white", fg=INK, font=("DejaVu Sans Mono", 10), wrap="word", relief="flat", state="disabled"
         )
